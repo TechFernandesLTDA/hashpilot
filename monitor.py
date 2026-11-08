@@ -137,6 +137,9 @@ def parse_log(text: str, now: float | None = None) -> dict:
             multiplier = RATE_UNITS[match[2]]
             result["hashrate"] = float(match[1]) * multiplier
             result["hashrate_at"] = stamp
+            # Retomada sem a linha "turned on": hashrate positivo após a pausa.
+            if result["hashrate"] > 0:
+                result["paused"] = False
             values = dict(COUNTERS.findall(match[3]))
             for key, log_key in (("accepted", "A"), ("rejected", "R"), ("hw_errors", "HW")):
                 result[key] = int(float(values.get(log_key, 0)))
@@ -182,6 +185,14 @@ def thermal_description(control, compact=False):
              'manual_baseline':'Benchmark solicitado','validating':'Validando ajuste','accepted':'Ajuste validado',
              'rollback':'Revertendo ajuste','insufficient_data':'Aguardando medições válidas'}
     mode = modes.get(control.get("mode"), str(control.get("mode", "Aguardando")))
+    target = control.get("target_control") if control.get("mode") == "target" else None
+    if isinstance(target, dict):
+        fan = target.get("fan_pct")
+        mode = f"Alvo {target.get('target_c', 0):.0f} °C" + (f" · ventoinha {fan:.0f}%" if isinstance(fan, (int, float)) else "")
+        if target.get("ceiling_mhz"):
+            mode += f" · teto {target['ceiling_mhz']:.0f} MHz"
+        if not compact and target.get("reason") and not control.get("reason"):
+            control = {**control, "reason": target["reason"]}
     clock = control.get("current_clock_mhz",(control.get('sample') or {}).get('clock_mhz',"—"))
     desired = control.get("desired_clock_mhz",(control.get('proposal') or {}).get('clock_mhz'))
     clock_text = f"{clock} → {desired} MHz" if desired is not None and desired != clock else f"{clock} MHz"
