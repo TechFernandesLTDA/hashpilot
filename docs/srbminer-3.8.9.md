@@ -35,3 +35,5 @@ O pacote oficial de 17/11/2026 (28.847.529 bytes) foi inspecionado pela CLI em R
 | Caminho no pacote | Padrão (`SRBMiner-Multi-3-8-9/SRBMiner-MULTI.exe`); não exige `archive_member` |
 
 Entradas sincronizadas em `miner_update.CATALOG`, `rust/hashpilot-rig/src/miner_install.rs` (golden `rig_support`), `Permissao-Defender.ps1` e `Referencia-Comum.ps1`. A ativação pelo serviço preserva a versão anterior e reverte automaticamente se não houver hashrate válido em 180 s.
+
+Revisão seguinte: [SRBMiner 3.9.2](srbminer-3.9.2.md).
