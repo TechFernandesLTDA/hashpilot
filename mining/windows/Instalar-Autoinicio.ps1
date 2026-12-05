@@ -1,5 +1,5 @@
 ﻿<#
-  Autoinício do HashPilot no logon do Renan, sem janela de UAC.
+  Autoinício do HashPilot no logon do usuário, sem janela de UAC.
   Rode UMA vez como administrador:
 
     powershell -NoProfile -ExecutionPolicy Bypass -File mining\windows\Instalar-Autoinicio.ps1
