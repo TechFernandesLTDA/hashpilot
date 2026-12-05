@@ -379,7 +379,8 @@ Medido nos bancos reais (17 dias de dados): o `history.sqlite3` crescia ~180 MB/
 do ZIP contra o digest do GitHub e, com `--md5`, contra o MD5 do texto da release.
 Localiza o **único** `SRBMiner-MULTI.exe` do pacote e calcula o hash dele lendo o
 ZIP em memória: nada é extraído nem executado. Sem `--file`, baixa com o `curl` do
-sistema para a pasta temporária e apaga o arquivo no fim. Substituiu a antiga
+sistema direto para a memória (`--output -`), sem gravar arquivo: o Microsoft
+Defender bloqueia a leitura do ZIP do SRBMiner gravado em `%TEMP%` (os error 225). Substituiu a antiga
 `tools/inspect_miner_release.py`; a saída é idêntica à dela, nos pacotes de teste
 e no pacote oficial 3.8.6.
 

@@ -145,31 +145,55 @@ pub fn inspect(
     }))
 }
 
-/// Baixa o pacote oficial com o `curl` do sistema (presente no Windows 10/11).
+/// Argumentos do `curl`: o corpo vai para a saída padrão (`--output -`), nunca para
+/// um arquivo. O Microsoft Defender bloqueia a leitura do ZIP do SRBMiner gravado em
+/// `%TEMP%` (os error 225), então o pacote só existe na memória deste processo.
+pub fn curl_args(url: &str) -> Vec<String> {
+    [
+        "-fL",
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "180",
+        "--max-filesize",
+        &MAX_ARCHIVE_BYTES.to_string(),
+        "--output",
+        "-",
+        url,
+    ]
+    .iter()
+    .map(|text| (*text).to_string())
+    .collect()
+}
+
+/// Interpreta o resultado do `curl` sem tocar no disco.
+pub fn collect(output: std::process::Output) -> Result<Vec<u8>, String> {
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let detail = detail.trim();
+        return Err(if detail.is_empty() {
+            format!("Falha no download oficial ({})", output.status)
+        } else {
+            format!("Falha no download oficial ({}): {detail}", output.status)
+        });
+    }
+    if output.stdout.len() as u64 > MAX_ARCHIVE_BYTES {
+        return Err("Pacote maior que o limite de revisão; recusado".into());
+    }
+    if output.stdout.is_empty() {
+        return Err("Download oficial vazio".into());
+    }
+    Ok(output.stdout)
+}
+
+/// Baixa o pacote oficial com o `curl` do sistema (presente no Windows 10/11),
+/// direto para a memória.
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
-    let target = std::env::temp_dir().join(format!("hashpilot-release-{}.zip", std::process::id()));
-    let status = Command::new("curl")
-        .args([
-            "-fL",
-            "--silent",
-            "--show-error",
-            "--max-time",
-            "180",
-            "--max-filesize",
-        ])
-        .arg(MAX_ARCHIVE_BYTES.to_string())
-        .arg("-o")
-        .arg(&target)
-        .arg(url)
-        .status()
+    let output = Command::new("curl")
+        .args(curl_args(url))
+        .output()
         .map_err(|error| format!("curl indisponível: {error}"))?;
-    let result = if status.success() {
-        std::fs::read(&target).map_err(|error| error.to_string())
-    } else {
-        Err(format!("Falha no download oficial ({status})"))
-    };
-    let _ = std::fs::remove_file(&target);
-    result
+    collect(output)
 }
 
 pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
@@ -286,6 +310,51 @@ mod tests {
                 .unwrap_err()
                 .contains("ZIP inválido")
         );
+    }
+
+    fn exit(code: u32) -> std::process::ExitStatus {
+        #[cfg(windows)]
+        {
+            std::os::windows::process::ExitStatusExt::from_raw(code)
+        }
+        #[cfg(not(windows))]
+        {
+            std::os::unix::process::ExitStatusExt::from_raw((code as i32) << 8)
+        }
+    }
+
+    fn output(code: u32, stdout: &[u8], stderr: &[u8]) -> std::process::Output {
+        std::process::Output {
+            status: exit(code),
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+        }
+    }
+
+    #[test]
+    fn download_streams_to_stdout_and_never_names_a_file() {
+        // O Defender bloqueia a leitura do ZIP do SRBMiner gravado em %TEMP%:
+        // o curl precisa escrever na saída padrão, sem caminho nenhum no disco.
+        let url = archive_url("3.9.3");
+        let args = curl_args(&url);
+        let output = args.iter().position(|arg| arg == "--output").unwrap();
+        assert_eq!(args[output + 1], "-");
+        assert!(!args.iter().any(|arg| arg == "-o" || arg == "-O"));
+        let temp = std::env::temp_dir();
+        let temp = temp.to_string_lossy();
+        assert!(!args.iter().any(|arg| arg.contains(temp.as_ref())));
+        assert!(!args.iter().any(|arg| arg.ends_with(".zip") && *arg != url));
+        assert_eq!(args.last().unwrap(), &url);
+    }
+
+    #[test]
+    fn collect_keeps_the_package_in_memory_and_reports_failures() {
+        let data = package(&[("SRBMiner-Multi-3-8-6/SRBMiner-MULTI.exe", BINARY)]);
+        let bytes = collect(output(0, &data, b"")).unwrap();
+        assert!(inspect("3.8.6", &bytes, &sha(&data), None).is_ok());
+        let error = collect(output(22, b"", b"curl: (22) 404")).unwrap_err();
+        assert!(error.contains("Falha no download oficial") && error.contains("404"));
+        assert!(collect(output(0, b"", b"")).unwrap_err().contains("vazio"));
     }
 
     #[test]

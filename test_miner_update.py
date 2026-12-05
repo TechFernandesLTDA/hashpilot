@@ -43,6 +43,19 @@ class PackageTests(unittest.TestCase):
         data=stream.getvalue();entry={'archive_sha256':hashlib.sha256(data).hexdigest(),'exe_sha256':hashlib.sha256(binary).hexdigest()}
         return binary,data,entry
 
+    def test_download_stays_in_memory_and_never_touches_temp(self):
+        # O Defender bloqueia a leitura do ZIP do SRBMiner gravado em %TEMP% (WinError 225).
+        binary,data,entry=self.package()
+        with (tempfile.TemporaryDirectory() as folder,tempfile.TemporaryDirectory() as temp,
+              patch.dict(update.CATALOG,{'3.8.1':entry}),patch.object(tempfile,'tempdir',temp),
+              patch.object(tempfile,'TemporaryDirectory',side_effect=AssertionError('sem %TEMP%')),
+              patch.object(tempfile,'NamedTemporaryFile',side_effect=AssertionError('sem %TEMP%'))):
+            target=update._stage('3.8.1',folder,opener=lambda *a,**k:io.BytesIO(data))
+            self.assertEqual(target.read_bytes(),binary)
+            self.assertEqual(list(Path(temp).iterdir()),[])
+            self.assertEqual((Path(folder)/update.descriptor('3.8.1')['asset']).read_bytes(),data)
+            self.assertEqual(list(Path(folder).glob('*.download')),[])
+
     @windows_only("proxy de contribuição")
     def test_stage_extracts_only_verified_binary_and_selection_is_explicit(self):
         binary,data,entry=self.package()
