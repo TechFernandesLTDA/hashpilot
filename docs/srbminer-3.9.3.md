@@ -25,7 +25,7 @@ Os 18 parâmetros que o HashPilot passa ao minerador são os mesmos da [revisão
 
 ## Inclusão no catálogo
 
-O pacote oficial (34.828.502 bytes) foi baixado para a memória e conferido sem extrair nem executar nada. O Microsoft Defender bloqueia a leitura do ZIP gravado numa pasta temporária, por isso a conferência não passou pelo arquivo em disco do `hashpilot release inspect`; o cálculo é o mesmo (SHA-256 e MD5 do ZIP, um único `SRBMiner-MULTI.exe` no caminho padrão e o SHA-256 dele).
+O pacote oficial (34.828.502 bytes) foi baixado para a memória e conferido sem extrair nem executar nada. O Microsoft Defender bloqueia a leitura do ZIP gravado numa pasta temporária, por isso a conferência não passou pelo arquivo em disco do `hashpilot release inspect` (corrigido na v0.5.23: a CLI baixa direto para a memória e deu os mesmos hashes); o cálculo é o mesmo (SHA-256 e MD5 do ZIP, um único `SRBMiner-MULTI.exe` no caminho padrão e o SHA-256 dele).
 
 | Campo | Valor |
 |---|---|

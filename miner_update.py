@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import queue
 import threading
-import tempfile
 import time
 import urllib.request
 import zipfile
@@ -119,20 +118,21 @@ def _stage(version,base=None,opener=urllib.request.urlopen):
         if hashlib.sha256(data).hexdigest()!=item['archive_sha256']:
             raise ValueError('SHA-256 do pacote local divergente; arquivo preservado para análise')
         return _extract_verified(version,base,item,target,data)
-    with tempfile.TemporaryDirectory(prefix='hashpilot-miner-') as temporary:
-        archive=Path(temporary)/item['asset'];digest=hashlib.sha256();size=0
-        request=urllib.request.Request(item['url'],headers={'User-Agent':'HashPilot'})
-        with opener(request,timeout=90) as response,archive.open('wb') as output:
-            while block:=response.read(1024*1024):
-                size+=len(block)
-                if size>100*1024*1024:raise ValueError('Pacote excedeu o tamanho permitido')
-                digest.update(block);output.write(block)
-        if digest.hexdigest()!=item['archive_sha256']:raise ValueError('SHA-256 do pacote divergente; nada instalado')
-        archive_copy=saved_archive.with_suffix('.download')
-        if archive_copy.resolve()!=archive_copy:raise ValueError('Arquivo temporário redirecionado recusado')
-        data=archive.read_bytes()
-        archive_copy.write_bytes(data);archive_copy.replace(saved_archive)
-        return _extract_verified(version,base,item,target,data)
+    # Download para a memória, nunca para %TEMP%: o Defender bloqueia a leitura do ZIP do
+    # SRBMiner gravado lá (WinError 225). Só o pacote já conferido vai para a pasta do minerador.
+    chunks=[];digest=hashlib.sha256();size=0
+    request=urllib.request.Request(item['url'],headers={'User-Agent':'HashPilot'})
+    with opener(request,timeout=90) as response:
+        while block:=response.read(1024*1024):
+            size+=len(block)
+            if size>100*1024*1024:raise ValueError('Pacote excedeu o tamanho permitido')
+            digest.update(block);chunks.append(block)
+    if digest.hexdigest()!=item['archive_sha256']:raise ValueError('SHA-256 do pacote divergente; nada instalado')
+    archive_copy=saved_archive.with_suffix('.download')
+    if archive_copy.resolve()!=archive_copy:raise ValueError('Arquivo temporário redirecionado recusado')
+    data=b''.join(chunks);del chunks
+    archive_copy.write_bytes(data);archive_copy.replace(saved_archive)
+    return _extract_verified(version,base,item,target,data)
 
 def _extract_verified(version,base,item,target,data):
     import io
