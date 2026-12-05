@@ -786,8 +786,30 @@ impl RigManager {
             let ticker = coin.as_ref().map_or("prl", |coin| coin.ticker.as_str());
             self.set(identifier, vec![("coin", json!(ticker))]);
         }
+        let worker = py_str(
+            device
+                .get("worker_name")
+                .ok_or_else(|| "'worker_name'".to_owned())?,
+        );
+        let worker = match coin
+            .as_ref()
+            .and_then(|coin| hashpilot_core::coins::profile(&coin.ticker))
+        {
+            Some(profile) => hashpilot_core::coins::worker_name(profile, &worker),
+            None => worker,
+        };
         if let Some(coin) = &coin {
-            self.set(identifier, vec![("pool", json!(coin.pool))]);
+            // O sucessor confere --wallet/--worker com estes campos (não com os da Pearl).
+            self.set(
+                identifier,
+                vec![
+                    ("pool", json!(coin.pool)),
+                    ("miner_wallet", json!(coin.wallet)),
+                    ("miner_worker", json!(worker)),
+                ],
+            );
+        } else if self.coins.is_some() {
+            self.pop(identifier, &["miner_wallet", "miner_worker"]);
         }
         if coin.is_none()
             && support_configuration(&proxy_settings, &wallet)["enabled"] == json!(true)
@@ -851,11 +873,7 @@ impl RigManager {
                 |coin| coin.wallet.clone(),
             ),
             "--worker".into(),
-            py_str(
-                device
-                    .get("worker_name")
-                    .ok_or_else(|| "'worker_name'".to_owned())?,
-            ),
+            worker,
             "--gpu-off-temperature".into(),
             MINER_OFF_TEMPERATURE_C.to_string(),
             "--log-file".into(),
