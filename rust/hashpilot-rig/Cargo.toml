@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 hashpilot-core = { path = "../hashpilot-core" }
 hashpilot-history = { path = "../hashpilot-history" }
+hashpilot-finance = { path = "../hashpilot-finance" }
 serde_json.workspace = true
 chrono.workspace = true
 rusqlite.workspace = true

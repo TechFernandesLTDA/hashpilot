@@ -10,6 +10,8 @@
 
 pub mod ai_advisor;
 pub mod argv;
+pub mod coin_market;
+pub mod coin_runtime;
 pub mod continuity;
 pub mod contribution;
 pub mod controller;

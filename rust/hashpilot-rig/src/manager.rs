@@ -327,6 +327,9 @@ pub struct RigManager {
     /// Início da linha de comando do supervisor NVIDIA. `None` usa o `gpu_agent.py`; o
     /// serviço em Rust usa `hashpilot gpu-agent`, que recebe também `--project-dir`.
     pub controller_command: Option<Vec<String>>,
+    /// Moeda ativa e troca automática por lucro ([`crate::coin_runtime`]). `None` mantém
+    /// o comportamento do `rig.py` (só Pearl); o serviço em Rust liga.
+    pub coins: Option<crate::coin_runtime::CoinSwitcher>,
 }
 
 impl RigManager {
@@ -375,6 +378,7 @@ impl RigManager {
             operations,
             proxy_command: None,
             controller_command: None,
+            coins: None,
         };
         manager.load_registry();
         manager.continuity.known = manager
@@ -773,7 +777,21 @@ impl RigManager {
         let entry = Value::Object(self.entry(identifier).clone());
         let (proxy_settings, proxy_path) = self.sync_proxy_settings(&entry, settings)?;
         let wallet = field(&entry, "wallet").clone();
-        if support_configuration(&proxy_settings, &wallet)["enabled"] == json!(true) {
+        // Outra moeda que não a Pearl: endereço e pool próprios, sem proxy de contribuição.
+        let coin = self
+            .coins
+            .as_ref()
+            .and_then(|coins| coins.launch_coin(settings));
+        if self.coins.is_some() {
+            let ticker = coin.as_ref().map_or("prl", |coin| coin.ticker.as_str());
+            self.set(identifier, vec![("coin", json!(ticker))]);
+        }
+        if let Some(coin) = &coin {
+            self.set(identifier, vec![("pool", json!(coin.pool))]);
+        }
+        if coin.is_none()
+            && support_configuration(&proxy_settings, &wallet)["enabled"] == json!(true)
+        {
             let mut arguments = self.proxy_command.clone().unwrap_or_else(|| {
                 vec![
                     path_text(&self.python_path),
@@ -821,13 +839,17 @@ impl RigManager {
             "--disable-gpu-amd".into(),
             "--disable-gpu-intel".into(),
             "--algorithm-gpu".into(),
-            "pearlhash".into(),
+            coin.as_ref()
+                .map_or_else(|| "pearlhash".into(), |coin| coin.algorithm.clone()),
             "--gpu-id".into(),
             py_str(field(&entry, "miner_index")),
             "--pool".into(),
             py_str(field(&entry, "pool")),
             "--wallet".into(),
-            py_str(field(&entry, "wallet")),
+            coin.as_ref().map_or_else(
+                || py_str(field(&entry, "wallet")),
+                |coin| coin.wallet.clone(),
+            ),
             "--worker".into(),
             py_str(
                 device
@@ -2423,6 +2445,57 @@ impl RigManager {
         Ok(())
     }
 
+    /// Troca de moeda decidida pelo comutador: para o minerador e o controlador de cada
+    /// GPU gerenciada (o `reconcile` seguinte os inicia já com a moeda nova, sem passar
+    /// pelo orçamento de recuperação, porque não é falha) e guarda, com o controlador
+    /// parado, a memória do explorador de clock de memória da moeda que sai.
+    fn switch_coin(&mut self, snapshots: &Obj) -> Result<(), String> {
+        let Some(mut coins) = self.coins.take() else {
+            return Ok(());
+        };
+        let change = coins.tick(&self.devices, snapshots, self.clock());
+        self.coins = Some(coins);
+        let Some(change) = change else {
+            return Ok(());
+        };
+        let targets: Vec<String> = self
+            .devices
+            .iter()
+            .filter(|(_, entry)| {
+                truthy(field(entry, "managed"))
+                    && !truthy(field(entry, "external_readonly"))
+                    && !truthy(field(entry, "ownership_unverified"))
+            })
+            .map(|(uuid, _)| uuid.clone())
+            .collect();
+        let clock = self.clock();
+        for uuid in targets {
+            if truthy(&self.get(&uuid, "miner_running")) && !self.stop_gpu(&uuid, false)? {
+                self.event(
+                    &uuid,
+                    "coin_switch_failed",
+                    "Parada não confirmada; moeda anterior mantida até a próxima tentativa",
+                )?;
+                continue;
+            }
+            let directory = PathBuf::from(py_str(&self.get(&uuid, "log_dir")));
+            if let Err(error) =
+                crate::coin_runtime::swap_memory_state(&directory, &change.from, &change.to)
+            {
+                self.event(&uuid, "coin_memory_failed", &truncate(&error, 200))?;
+            }
+            self.set(
+                &uuid,
+                vec![(
+                    "coin_switch",
+                    json!({"at": clock, "from": change.from, "to": change.to, "reason": change.reason}),
+                )],
+            );
+            self.event(&uuid, "coin_switch", &change.reason)?;
+        }
+        self.publish()
+    }
+
     fn serve_cycle(
         &mut self,
         detected: &mut Option<Vec<Value>>,
@@ -2445,6 +2518,7 @@ impl RigManager {
         let snapshots = collect(&devices, &self.devices)?;
         self.validate_miner_update(&snapshots)?;
         self.observe_health(&snapshots)?;
+        self.switch_coin(&snapshots)?;
         let active = self.devices.values().any(|entry| {
             truthy(field(entry, "enabled"))
                 && truthy(field(entry, "miner_running"))
