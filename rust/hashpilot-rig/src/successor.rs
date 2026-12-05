@@ -114,8 +114,58 @@ pub fn match_successor(
         return false;
     };
     let same = |name: &str, expected: &Value| py_eq(option(argv, name).unwrap_or(&null), expected);
+    // Outra moeda que não a Pearl grava o endereço e o worker usados na partida.
+    let wallet = previous
+        .get("miner_wallet")
+        .filter(|value| value.is_string())
+        .or_else(|| previous.get("wallet"));
+    let worker = previous
+        .get("miner_worker")
+        .filter(|value| value.is_string())
+        .or_else(|| device.get("worker_name"));
     same("--gpu-id", &json!(py_str(index)))
-        && same("--wallet", previous.get("wallet").unwrap_or(&null))
+        && same("--wallet", wallet.unwrap_or(&null))
         && same("--pool", previous.get("pool").unwrap_or(&null))
-        && same("--worker", device.get("worker_name").unwrap_or(&null))
+        && same("--worker", worker.unwrap_or(&null))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(wallet: &str, worker: &str) -> Value {
+        json!({"pid": 2, "created_at": 20, "executable": "C:/m/SRBMiner-MULTI.exe",
+            "argv": ["C:/m/SRBMiner-MULTI.exe", "--gpu-id", "0", "--pool", "qtc.kryptex.network:7049",
+                "--wallet", wallet, "--worker", worker, "--log-file", "C:/l/a.log"]})
+    }
+
+    #[test]
+    fn other_coins_are_matched_by_the_wallet_and_worker_used_at_launch() {
+        let device = json!({"miner_index": 0, "worker_name": "HashPilot_bafb0ad5-dd9e"});
+        let previous = json!({"miner": {"pid": 1, "created_at": 10}, "miner_log": "C:/l/a.log",
+            "pool": "qtc.kryptex.network:7049", "wallet": "prl1pearl",
+            "miner_wallet": "qzendereco", "miner_worker": "HashPilotbafb0ad5"});
+        let miner = "C:/m/SRBMiner-MULTI.exe";
+        assert!(match_successor(
+            &candidate("qzendereco", "HashPilotbafb0ad5"),
+            &previous,
+            &device,
+            miner
+        ));
+        assert!(!match_successor(
+            &candidate("prl1pearl", "HashPilotbafb0ad5"),
+            &previous,
+            &device,
+            miner
+        ));
+        // Sem os campos (Pearl), vale a carteira e o worker de sempre.
+        let pearl = json!({"miner": {"pid": 1, "created_at": 10}, "miner_log": "C:/l/a.log",
+            "pool": "qtc.kryptex.network:7049", "wallet": "prl1pearl"});
+        assert!(match_successor(
+            &candidate("prl1pearl", "HashPilot_bafb0ad5-dd9e"),
+            &pearl,
+            &device,
+            miner
+        ));
+    }
 }

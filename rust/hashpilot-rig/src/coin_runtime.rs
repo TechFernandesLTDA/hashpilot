@@ -36,6 +36,12 @@ pub const EVALUATE_EVERY: f64 = 60.0;
 /// Depois de iniciar uma moeda, espera isto antes de medir (partida e 15 min de média).
 pub const WARMUP_SECONDS: f64 = 15.0 * 60.0;
 const HISTORY_LIMIT: usize = 50;
+/// Padrão de `auto_switch.connect_timeout_minutes`: moeda que não tem share aceito
+/// neste tempo depois de iniciar é tida como com falha (pool recusou, sem conexão).
+pub const CONNECT_TIMEOUT_MINUTES: f64 = 10.0;
+/// Padrão de `auto_switch.failure_cooldown_minutes`: por quanto tempo a moeda com
+/// falha fica fora da escolha (automática e manual). `0` libera na hora.
+pub const FAILURE_COOLDOWN_MINUTES: f64 = 360.0;
 const MEMORY_KEYS: [&str; 3] = ["memory_mhz", "memory_scores", "memory_explored_at"];
 
 /// Hashrate e potência médios medidos nesta máquina para uma moeda.
@@ -120,6 +126,13 @@ pub fn policy(settings: &Value) -> Policy {
 
 /// Liga a troca automática por padrão; `"auto_switch": {"enabled": false}` desliga e
 /// usa a escolha manual de `"coin"`.
+fn minutes(settings: &Value, key: &str, default: f64) -> f64 {
+    number(&settings["auto_switch"][key])
+        .filter(|value| *value >= 0.0)
+        .unwrap_or(default)
+        * 60.0
+}
+
 pub fn auto_enabled(settings: &Value) -> bool {
     settings["auto_switch"]["enabled"] != json!(false)
 }
@@ -131,6 +144,8 @@ pub struct CoinSwitcher {
     pub state: State,
     pub measured: BTreeMap<String, Measured>,
     history: Vec<Value>,
+    /// Moedas que não conectaram: código → instante da falha.
+    pub failed: BTreeMap<String, f64>,
     last_eval: Option<f64>,
     last_decision: Value,
     /// Só calcula (comando `hashpilot coins status`): não grava `coin-switch.json`.
@@ -165,6 +180,14 @@ impl CoinSwitcher {
             })
             .unwrap_or_default();
         let history = saved["history"].as_array().cloned().unwrap_or_default();
+        let failed = saved["failed_at"]
+            .as_object()
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(ticker, at)| Some((ticker.clone(), number(at)?)))
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             state_path,
             settings_path: settings_path.to_owned(),
@@ -172,6 +195,7 @@ impl CoinSwitcher {
             state,
             measured,
             history,
+            failed,
             last_eval: None,
             last_decision: Value::Null,
             read_only: false,
@@ -288,6 +312,97 @@ impl CoinSwitcher {
         ))
     }
 
+    /// Moeda marcada com falha e ainda dentro do período de bloqueio.
+    fn is_failed(&self, ticker: &str, settings: &Value, now: f64) -> bool {
+        let cooldown = minutes(
+            settings,
+            "failure_cooldown_minutes",
+            FAILURE_COOLDOWN_MINUTES,
+        );
+        self.failed
+            .get(ticker)
+            .is_some_and(|at| now >= *at && now - at < cooldown)
+    }
+
+    /// Moeda ativa (fora a Pearl) que não teve nenhum share aceito no prazo depois de
+    /// iniciar: marca a falha e volta para a moeda anterior (ou a Pearl).
+    fn check_connection(
+        &mut self,
+        settings: &Value,
+        entries: &Map<String, Value>,
+        snapshots: &Map<String, Value>,
+        now: f64,
+    ) -> Option<Switch> {
+        let active = self.state.active.clone();
+        if active == DEFAULT_COIN {
+            return None;
+        }
+        let timeout = minutes(settings, "connect_timeout_minutes", CONNECT_TIMEOUT_MINUTES);
+        let mining: Vec<(&String, &Value)> = entries
+            .iter()
+            .filter(|(_, entry)| {
+                entry["managed"] == json!(true)
+                    && entry["enabled"] == json!(true)
+                    && entry["coin"].as_str() == Some(active.as_str())
+            })
+            .collect();
+        // Sem nenhuma GPU iniciada com a moeda ainda: espera o dobro antes de desistir.
+        let (reference, limit) = if mining.is_empty() {
+            (self.state.active_since, timeout * 2.0)
+        } else {
+            let started = mining
+                .iter()
+                .filter_map(|(_, entry)| number(&entry["started_at"]))
+                .fold(self.state.active_since, f64::max);
+            (started, timeout)
+        };
+        let shared = mining.iter().any(|(uuid, _)| {
+            snapshots
+                .get(*uuid)
+                .and_then(|snapshot| number(&snapshot["miner"]["last_share_at"]))
+                .is_some_and(|at| at >= reference)
+        });
+        if shared || now - reference < limit {
+            return None;
+        }
+        self.failed.insert(active.clone(), now);
+        let previous = self
+            .history
+            .iter()
+            .rev()
+            .find(|item| item["to"].as_str() == Some(active.as_str()))
+            .and_then(|item| item["from"].as_str())
+            .and_then(coins::profile)
+            .filter(|coin| {
+                coin.ticker != active
+                    && eligible(settings, coin)
+                    && !self.is_failed(coin.ticker, settings, now)
+            })
+            .map_or(DEFAULT_COIN, |coin| coin.ticker)
+            .to_owned();
+        let reason = format!(
+            "{} sem share aceito em {:.0} min (pool recusou ou sem conexão); volta para {} e {} fica fora da escolha por {:.0} min",
+            active.to_uppercase(),
+            limit / 60.0,
+            previous.to_uppercase(),
+            active.to_uppercase(),
+            minutes(
+                settings,
+                "failure_cooldown_minutes",
+                FAILURE_COOLDOWN_MINUTES
+            ) / 60.0,
+        );
+        self.state.active = previous.clone();
+        self.state.active_since = now;
+        self.state.candidate = None;
+        self.state.candidate_since = None;
+        Some(Switch {
+            from: active,
+            to: previous,
+            reason,
+        })
+    }
+
     /// Avalia (no máximo a cada [`EVALUATE_EVERY`]) e devolve a troca a fazer, se houver.
     pub fn tick(
         &mut self,
@@ -304,6 +419,14 @@ impl CoinSwitcher {
         self.last_eval = Some(now);
         self.observe(entries, snapshots, now);
         let settings = self.settings();
+        let auto = auto_enabled(&settings);
+        if let Some(change) = self.check_connection(&settings, entries, snapshots, now) {
+            self.last_decision = json!({"at": now, "auto": auto, "target": change.to,
+                "switch": true, "reason": change.reason, "failure": change.from});
+            self.record(&change, auto, now);
+            self.persist(now);
+            return Some(change);
+        }
         let markets = self.feed.snapshot();
         let tariff = number(&settings["electricity_price_brl_kwh"]).filter(|price| *price >= 0.0);
         let from = self.state.active.clone();
@@ -324,11 +447,14 @@ impl CoinSwitcher {
                 let error = markets
                     .get(coin.ticker)
                     .and_then(|result| result.as_ref().err().cloned());
+                let failed = self.is_failed(coin.ticker, &settings, now);
+                let usable = eligible(&settings, coin) && !failed;
                 details.insert(
                     coin.ticker.into(),
                     json!({
                         "name": coin.name,
-                        "eligible": eligible(&settings, coin),
+                        "eligible": usable,
+                        "failed_at": failed.then(|| self.failed.get(coin.ticker).copied()).flatten(),
                         "wallet_configured": coin_wallet(&settings, coin).is_some(),
                         "hashrate": performance.map(|(rate, _, _)| rate * coin.display_factor),
                         "hashrate_unit": coin.display_unit,
@@ -340,14 +466,13 @@ impl CoinSwitcher {
                 );
                 CoinView {
                     ticker: coin.ticker.into(),
-                    eligible: eligible(&settings, coin),
+                    eligible: usable,
                     revenue_brl_day: revenue,
                     power_w: performance.map(|(_, watts, _)| watts),
                     data_at: market.map(|market| market.fetched_at),
                 }
             })
             .collect();
-        let auto = auto_enabled(&settings);
         let decision = if auto {
             decide(&views, tariff, &policy(&settings), &mut self.state, now)
         } else {
@@ -360,16 +485,20 @@ impl CoinSwitcher {
             reason: decision.reason.clone(),
         });
         if let Some(change) = &switch {
-            self.history
-                .push(json!({"at": now, "from": change.from, "to": change.to,
-                "reason": change.reason, "auto": auto}));
-            if self.history.len() > HISTORY_LIMIT {
-                let excess = self.history.len() - HISTORY_LIMIT;
-                self.history.drain(..excess);
-            }
+            self.record(change, auto, now);
         }
         self.persist(now);
         switch
+    }
+
+    fn record(&mut self, change: &Switch, auto: bool, now: f64) {
+        self.history
+            .push(json!({"at": now, "from": change.from, "to": change.to,
+            "reason": change.reason, "auto": auto}));
+        if self.history.len() > HISTORY_LIMIT {
+            let excess = self.history.len() - HISTORY_LIMIT;
+            self.history.drain(..excess);
+        }
     }
 
     /// Escolha manual: a moeda de `"coin"` se for elegível, senão a Pearl.
@@ -383,7 +512,7 @@ impl CoinSwitcher {
         let wanted = settings["coin"]
             .as_str()
             .and_then(coins::profile)
-            .filter(|coin| eligible(settings, coin))
+            .filter(|coin| eligible(settings, coin) && !self.is_failed(coin.ticker, settings, now))
             .map_or(DEFAULT_COIN, |coin| coin.ticker);
         // Reaproveita o cálculo do comutador só para exibir os números.
         let mut scratch = self.state.clone();
@@ -430,7 +559,7 @@ impl CoinSwitcher {
         let payload = json!({
             "active": self.state.active, "active_since": self.state.active_since,
             "candidate": self.state.candidate, "candidate_since": self.state.candidate_since,
-            "measured": measured, "history": self.history, "last_decision": self.last_decision,
+            "measured": measured, "history": self.history, "failed_at": self.failed, "last_decision": self.last_decision,
             "updated_at": now,
         });
         let _ = crate::fsutil::atomic_json(&self.state_path, &payload, false, false);
@@ -617,6 +746,8 @@ mod tests {
         down.insert("prl".into(), Err("HTTP 503".into()));
         let mut switcher = CoinSwitcher::new(&dir, &path, MarketFeed::fixed(down), 0.0);
         switcher.state.active = "qtc".into();
+        // Recém-trocada (dentro do prazo de conexão): o recuo vem da falta de dados.
+        switcher.state.active_since = 4_900.0;
         let change = switcher
             .tick(&entries(), &Map::new(), 5_000.0)
             .expect("recuo");
@@ -699,6 +830,76 @@ mod tests {
         let data = read_json(&path);
         assert_eq!(data["memory_scores"]["5001"], json!(79.3));
         assert_eq!(data["coin"], json!("prl"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn coin_without_accepted_share_falls_back_and_stays_blocked() {
+        let dir = folder("sem-share");
+        let settings = json!({"wallet": hashpilot_core::wallet::AUTHOR_WALLET,
+            "coins": {"qtc": {"enabled": true, "wallet": QTC}},
+            "auto_switch": {"enabled": false}, "coin": "qtc"});
+        let path = write_settings(&dir, settings.clone());
+        let mut switcher = CoinSwitcher::new(&dir, &path, MarketFeed::fixed(market(0.0)), 0.0);
+        let change = switcher
+            .tick(&entries(), &Map::new(), 100.0)
+            .expect("manual");
+        assert_eq!(change.to, "qtc");
+        let mut running = entries();
+        running["GPU-1"]["coin"] = json!("qtc");
+        running["GPU-1"]["started_at"] = json!(160.0);
+        // Conectando: 9 min sem share ainda não é falha.
+        let waiting = Map::from_iter([(
+            "GPU-1".to_owned(),
+            json!({"miner": {"last_share_at": null}}),
+        )]);
+        assert!(switcher.tick(&running, &waiting, 160.0 + 540.0).is_none());
+        // Share de antes da partida não conta; 10 min sem share → volta para a Pearl.
+        let old = Map::from_iter([(
+            "GPU-1".to_owned(),
+            json!({"miner": {"last_share_at": 150.0}}),
+        )]);
+        let back = switcher.tick(&running, &old, 160.0 + 600.0).expect("recuo");
+        assert_eq!((back.from.as_str(), back.to.as_str()), ("qtc", "prl"));
+        assert!(back.reason.contains("sem share aceito"));
+        // Modo manual pede QTC, mas ela fica bloqueada pelo período de falha.
+        assert!(switcher.tick(&entries(), &Map::new(), 2_000.0).is_none());
+        assert_eq!(switcher.state.active, "prl");
+        let saved = read_json(&dir.join(STATE_FILE));
+        assert_eq!(saved["failed_at"]["qtc"], json!(760.0));
+        assert_eq!(
+            saved["last_decision"]["coins"]["qtc"]["eligible"],
+            json!(false)
+        );
+        // Passado o bloqueio (6 h), a escolha manual volta a valer.
+        let again = switcher
+            .tick(&entries(), &Map::new(), 760.0 + 6.0 * 3600.0)
+            .expect("libera");
+        assert_eq!(again.to, "qtc");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn accepted_share_keeps_the_coin() {
+        let dir = folder("com-share");
+        let settings = json!({"wallet": hashpilot_core::wallet::AUTHOR_WALLET,
+            "coins": {"qtc": {"enabled": true, "wallet": QTC}},
+            "auto_switch": {"enabled": false}, "coin": "qtc"});
+        let path = write_settings(&dir, settings);
+        let mut switcher = CoinSwitcher::new(&dir, &path, MarketFeed::fixed(market(0.0)), 0.0);
+        switcher
+            .tick(&entries(), &Map::new(), 100.0)
+            .expect("manual");
+        let mut running = entries();
+        running["GPU-1"]["coin"] = json!("qtc");
+        running["GPU-1"]["started_at"] = json!(160.0);
+        let ok = Map::from_iter([(
+            "GPU-1".to_owned(),
+            json!({"miner": {"last_share_at": 400.0}}),
+        )]);
+        assert!(switcher.tick(&running, &ok, 5_000.0).is_none());
+        assert_eq!(switcher.state.active, "qtc");
+        assert!(switcher.failed.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -89,6 +89,31 @@ pub fn valid_address(ticker: &str, address: &str) -> bool {
     }
 }
 
+/// Tamanho máximo do nome de worker nas moedas de regra estrita: "HashPilot" mais os
+/// 8 primeiros caracteres do UUID, o formato confirmado na Kryptex QTC (05/12/2026).
+pub const STRICT_WORKER_LEN: usize = 17;
+
+/// Nome de worker aceito pela pool da moeda. A Pearl mantém o nome de sempre (o
+/// histórico na Kryptex e a conferência de sucessor dependem dele). A Kryptex QTC
+/// recusa a conexão (o SRBMiner fica em "Reconnecting" sem minerar) com qualquer
+/// caractere além de letras latinas e números, então as outras moedas recebem só
+/// `[A-Za-z0-9]`, com no máximo [`STRICT_WORKER_LEN`] caracteres.
+pub fn worker_name(coin: &CoinProfile, raw: &str) -> String {
+    if coin.ticker == DEFAULT_COIN {
+        return raw.to_owned();
+    }
+    let clean: String = raw
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(STRICT_WORKER_LEN)
+        .collect();
+    if clean.is_empty() {
+        "HashPilot".into()
+    } else {
+        clean
+    }
+}
+
 /// Dados de rede e mercado de uma moeda num instante.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Market {
@@ -165,6 +190,19 @@ mod tests {
             "abandon ability able about above absent absorb"
         ));
         assert!(!valid_address("doge", qtc));
+    }
+
+    #[test]
+    fn strict_pools_get_a_plain_worker_and_pearl_keeps_its_name() {
+        let raw = "HashPilot_bafb0ad5-dd9e-ee1d-a0c0-221c0dfbfc75";
+        assert_eq!(worker_name(&QUANTUS, raw), "HashPilotbafb0ad5");
+        assert_eq!(worker_name(&PEARL, raw), raw);
+        assert_eq!(worker_name(&QUANTUS, "_-_ ç"), "HashPilot");
+        assert!(
+            worker_name(&QUANTUS, "rig 1 ção")
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric())
+        );
     }
 
     #[test]

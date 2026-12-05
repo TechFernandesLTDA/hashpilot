@@ -38,7 +38,10 @@ Regras (padrões entre parênteses):
 - **Histerese** (`hysteresis_pct`, 10%): a melhor moeda precisa render mais que a atual por essa margem.
 - **Confirmação** (`confirm_minutes`, 15): a vantagem precisa durar esse tempo sem interrupção.
 - **Tempo mínimo por moeda** (`min_dwell_minutes`, 60).
+- **Moeda que não conecta** (`connect_timeout_minutes`, 10; `failure_cooldown_minutes`, 360): se a moeda nova não tem nenhum share aceito nesse prazo depois de o minerador iniciar (pool recusou, rede fora), o rig volta para a moeda anterior e deixa a outra fora da escolha, automática e manual, pelo período de bloqueio. `"failure_cooldown_minutes": 0` libera na hora.
 - **Recuo para a Pearl**: se a moeda atual perde os dados de mercado por mais de `max_data_age_minutes` (30), perde o endereço ou é desativada, o rig volta para a Pearl na hora. Com a Pearl sem dados, não troca às cegas.
+
+**Nome do worker.** A Kryptex QTC só aceita letras latinas e números no nome do worker; com qualquer outro caractere o SRBMiner fica em "Reconnecting" sem minerar (era o defeito da v0.5.24). Fora da Pearl o worker vira só `[A-Za-z0-9]`, com até 17 caracteres (`HashPilot` + 8 do UUID da GPU, ex. `HashPilotbafb0ad5`). A Pearl mantém o nome de sempre, para não quebrar o histórico na Kryptex.
 
 A troca para o minerador e o supervisor da GPU (alguns segundos sem minerar) e o serviço os inicia de novo com a outra moeda, sem passar pelo orçamento de recuperação. O comutador **não mexe em clock, potência, ventoinha nem alvo térmico**; o supervisor térmico continua o mesmo. A única coisa guardada por moeda é a memória do explorador de clock de memória em `thermal-target.json` (`coin_memory`), porque a pontuação em TH/s da Pearl não serve para a Quantus.
 
@@ -55,7 +58,7 @@ A troca para o minerador e o supervisor da GPU (alguns segundos sem minerar) e o
    `pool` é opcional (padrão `qtc.kryptex.network:7049`). A tarifa é opcional, mas sem ela a comparação ignora a energia.
 3. O serviço relê o arquivo a cada minuto; não precisa reiniciar.
 
-Para escolher a moeda à mão, desligue a troca automática: `"auto_switch": {"enabled": false}, "coin": "qtc"` (ou `"prl"`). Ajustes finos: `"auto_switch": {"hysteresis_pct": 10, "confirm_minutes": 15, "min_dwell_minutes": 60, "max_data_age_minutes": 30}`.
+Para escolher a moeda à mão, desligue a troca automática: `"auto_switch": {"enabled": false}, "coin": "qtc"` (ou `"prl"`). Ajustes finos: `"auto_switch": {"hysteresis_pct": 10, "confirm_minutes": 15, "min_dwell_minutes": 60, "max_data_age_minutes": 30, "connect_timeout_minutes": 10, "failure_cooldown_minutes": 360}`.
 
 ## Onde acompanhar
 
