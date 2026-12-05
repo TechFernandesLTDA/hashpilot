@@ -10,6 +10,8 @@
 //! por `tests/parity.rs`, contra respostas geradas pelo próprio Python
 //! (`tools/rust_parity/generate_goldens.py`).
 
+pub mod coin_switch;
+pub mod coins;
 pub mod config;
 pub mod miner_log;
 pub mod numbers;

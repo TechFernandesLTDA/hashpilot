@@ -71,6 +71,52 @@ def read_thermal_status(path=None, now=None):
         return {"available": False, "error": str(error), "stale": True, "age_seconds": None}
 
 
+COIN_UNITS = {"prl": ("TH/s", 1.0), "qtc": ("MH/s", 1e6)}
+
+
+def read_coin_status(path=None, now=None):
+    """Moeda ativa e última troca do comutador do serviço em Rust (coin-switch.json).
+
+    Sem arquivo (serviço antigo ou só Pearl) devolve Pearl sem troca automática."""
+    path = Path(path) if path is not None else STATE_DIR / "coin-switch.json"
+    now = time.time() if now is None else now
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError("Estado da moeda precisa ser um objeto JSON")
+    except FileNotFoundError:
+        return {"active": "prl", "available": False}
+    except (OSError, ValueError) as error:
+        return {"active": "prl", "available": False, "error": str(error)}
+    active = data.get("active") if data.get("active") in COIN_UNITS else "prl"
+    decision = data.get("last_decision") if isinstance(data.get("last_decision"), dict) else {}
+    history = [item for item in data.get("history") or [] if isinstance(item, dict)]
+    updated = data.get("updated_at")
+    stale = not isinstance(updated, (int, float)) or not math.isfinite(updated) or now-updated > 300
+    return {"active": active, "available": True, "stale": stale, "auto": bool(decision.get("auto")),
+            "reason": decision.get("reason"), "last_switch": history[-1] if history else None}
+
+
+def coin_description(status, hashrate_ths=None):
+    """Texto curto para o painel: moeda, modo, hashrate na unidade da moeda e última troca."""
+    active = status.get("active", "prl")
+    unit, factor = COIN_UNITS.get(active, ("TH/s", 1.0))
+    parts = [f"Moeda: {active.upper()}"]
+    if status.get("available"):
+        parts.append("troca automática" if status.get("auto") else "escolha manual")
+        if status.get("stale"):
+            parts.append("estado do comutador desatualizado")
+    if active != "prl" and isinstance(hashrate_ths, (int, float)) and math.isfinite(hashrate_ths):
+        parts.append(f"{hashrate_ths*factor:.1f} {unit}")
+    last = status.get("last_switch")
+    if isinstance(last, dict) and isinstance(last.get("at"), (int, float)):
+        moment = time.strftime("%d/%m %H:%M", time.localtime(last["at"]))
+        parts.append(f"última troca {moment} {str(last.get('from', '?')).upper()}→{str(last.get('to', '?')).upper()}")
+    if status.get("reason"):
+        parts.append(str(status["reason"]))
+    return " · ".join(parts)
+
+
 class Collector:
     def __init__(self, history=None):
         self.samples: queue.Queue = queue.Queue(maxsize=2)
@@ -1056,7 +1102,11 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
             self.overview_thermal.configure(text=self.overview_thermal.cget('text')+' · '+contribution)
         if ignored:self.overview_thermal.configure(text=f"Limite: 6 GPUs · {len(ignored)} dispositivos adicionais fora do rig",fg=WARNING)
         self.details.configure(text=f"Núcleo {fmt(gpu.get('clocks.gr'), ' MHz')} · Memória {fmt(gpu.get('clocks.mem'), ' MHz')} · VRAM {fmt(gpu.get('memory.used'))} / {fmt(gpu.get('memory.total'), ' MiB')} · Eficiência {fmt(efficiency, ' TH/s/W', 3)}\nDriver {gpu.get('driver_version', '—')} · Estado {gpu.get('pstate', '—')} · Uso GPU {fmt(gpu.get('utilization.gpu'), '%')} / memória {fmt(gpu.get('utilization.memory'), '%')} · Média 15 min {fmt(miner.get('average_15m') if fresh else None, ' TH/s', 1)}\nControle térmico: {thermal_text}", wraplength=getattr(self, "layout_profile", {}).get("page_wrap") or max(700, self.winfo_width()-60))
-        self.subtitle.configure(text=f"{len(devices)} NVIDIA · GPU {gpu.get('index',0)} selecionada · PRL" if devices else f"{gpu.get('name', 'GPU indisponível')} · PRL")
+        coin = read_coin_status()
+        ticker = coin.get("active", "prl").upper()
+        self.subtitle.configure(text=f"{len(devices)} NVIDIA · GPU {gpu.get('index',0)} selecionada · {ticker}" if devices else f"{gpu.get('name', 'GPU indisponível')} · {ticker}")
+        if coin.get("available"):
+            self.details.configure(text=self.details.cget("text")+"\n"+coin_description(coin, miner.get('average_15m') if fresh else None))
         for timestamp, rate in miner.get("rate_points", []):
             self.charts["hash"].add(timestamp, rate)
         if not fresh:

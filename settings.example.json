@@ -5,6 +5,10 @@
   "support_enabled": false,
   "gpu_settings": {},
   "ai_enabled": false,
+  "coins": {
+    "qtc": {"enabled": false, "wallet": "", "pool": "qtc.kryptex.network:7049"}
+  },
+  "auto_switch": {"enabled": true, "hysteresis_pct": 10, "confirm_minutes": 15, "min_dwell_minutes": 60, "max_data_age_minutes": 30},
   "ai": {
     "provider": "openrouter",
     "model": "openrouter/free",

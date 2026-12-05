@@ -68,6 +68,10 @@ Uso:
                 [--project-dir P] [--adopt-legacy] [--migrate-legacy] [--legacy-uuid U]
                 [--reference-rtx3070] [--check]
   hashpilot contribution --wallet W --settings S --state-dir D [--port N]
+  hashpilot coins status [--state-dir D]
+                                         Moedas (PRL, QTC): mercado público agora, receita e lucro
+                                         estimados com o hashrate e a potência medidos nesta placa,
+                                         e o que o comutador decidiria. Só lê; não grava nem troca nada
                                          Proxy Stratum local da contribuição opcional (como
                                          contribution.py); roda até Ctrl+C
   hashpilot gpu-agent --control --miner-pid PID --uuid U [--index N] [--miner-index N]
@@ -108,6 +112,7 @@ fn main() -> ExitCode {
         Some("rig") => rig_cli::rig_command(&arguments[1..]),
         Some("contribution") => contribution_command(&arguments[1..]),
         Some("gpu-agent") => gpu_agent_command(&arguments[1..]),
+        Some("coins") => coins_command(&arguments[1..]),
         Some(other) => Err(Failure::Usage(format!("comando desconhecido: {other}"))),
     };
     match result {
@@ -747,6 +752,45 @@ fn device_snapshot(gpu: Map<String, Value>, log_dir: &Path, now: f64) -> Value {
         },
     };
     json!({"gpu": gpu, "miner": miner, "log_path": path, "log_error": log_error})
+}
+
+/// `coins status`: somente leitura. Busca o mercado agora e simula a avaliação do
+/// comutador sobre uma cópia do estado salvo, sem gravar nada.
+fn coins_command(arguments: &[String]) -> Result<Value, Failure> {
+    let Some((action, rest)) = arguments.split_first() else {
+        return Err(Failure::Usage("coins exige uma ação: status".into()));
+    };
+    if action != "status" {
+        return Err(Failure::Usage(format!("ação desconhecida: coins {action}")));
+    }
+    let options = Options::parse(rest, &["state-dir"], &[])?;
+    let state = match options.text("state-dir") {
+        Some(path) => PathBuf::from(path),
+        None => state_dir().map_err(Failure::Runtime)?,
+    };
+    let now = nvidia::now_epoch();
+    let markets =
+        hashpilot_rig::coin_market::fetch_all(&mut hashpilot_finance::fetch::fetch_json, now);
+    let mut switcher = hashpilot_rig::coin_runtime::CoinSwitcher::new(
+        &state,
+        &state.join("settings.json"),
+        hashpilot_rig::coin_market::MarketFeed::fixed(markets.clone()),
+        now,
+    );
+    switcher.read_only = true;
+    let registry = std::fs::read_to_string(state.join("rig-manager.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null);
+    let entries = registry["devices"].as_object().cloned().unwrap_or_default();
+    let switch = switcher.tick(&entries, &Map::new(), now);
+    Ok(json!({
+        "active": switcher.state.active,
+        "would_switch": switch.map(|change| json!({"from": change.from, "to": change.to, "reason": change.reason})),
+        "decision": switcher.last_decision(),
+        "market": hashpilot_rig::coin_market::snapshot_json(&markets, now),
+        "note": "Simulação somente leitura: o serviço do rig decide com histerese e tempo mínimo próprios.",
+    }))
 }
 
 fn release_command(arguments: &[String]) -> Result<Value, Failure> {

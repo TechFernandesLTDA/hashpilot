@@ -303,6 +303,14 @@ fn run(serve: Serve) -> Result<Value, Failure> {
         executable.to_string_lossy().into_owned(),
         "gpu-agent".into(),
     ]);
+    // Moeda ativa e troca automática pelo maior lucro (Pearl por padrão; outra moeda só
+    // com endereço configurado). Os dados de mercado vêm de uma thread própria.
+    manager.coins = Some(hashpilot_rig::coin_runtime::CoinSwitcher::new(
+        &state_dir,
+        &manager.settings_path.clone(),
+        hashpilot_rig::coin_market::MarketFeed::spawn(state_dir.clone()),
+        now_epoch(),
+    ));
     if !hashpilot_rig::win32::install_ctrl_handler() {
         // Sem console (serviço oculto) o painel ainda desliga pelo pedido `shutdown`.
         eprintln!("aviso: tratamento de Ctrl+C indisponível; use o pedido shutdown para desligar");
