@@ -181,10 +181,11 @@ impl MarketFeed {
 
 impl Drop for MarketFeed {
     fn drop(&mut self) {
+        // Só pede para parar: uma busca em andamento pode levar até o tempo limite da
+        // rede, e o desligamento do serviço não deve esperar por ela. A thread não grava
+        // nada além de `coin-market.json` e termina sozinha.
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        drop(self.handle.take());
     }
 }
 
