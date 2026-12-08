@@ -416,4 +416,102 @@ impl HistoryReader {
     pub fn stats(&self, wallet: &str) -> Result<Value, String> {
         stats(self.connection.as_ref(), wallet)
     }
+
+    /// Cotações da Pearl guardadas pelo coletor (`finance_sources`, fonte `price`) desde
+    /// `since`, em ordem de horário: `(horário, BRL, USD)`. O horário é o `last_updated_at`
+    /// da CoinGecko quando existe (senão, o da consulta). Linhas sem BRL numérico ficam de
+    /// fora; sem banco, lista vazia. Reserva da recomendação de venda quando a CoinGecko falha.
+    pub fn price_points(
+        &self,
+        wallet: &str,
+        since: f64,
+    ) -> Result<Vec<(f64, f64, Option<f64>)>, String> {
+        let found = rows(
+            self.connection.as_ref(),
+            "SELECT fetched_at, data_json FROM finance_sources WHERE wallet=? AND source='price' \
+             AND fetched_at>=? ORDER BY fetched_at",
+            &[&wallet, &since],
+        )
+        .map_err(|error| error.to_string())?;
+        let mut points: Vec<(f64, f64, Option<f64>)> = Vec::new();
+        for row in found {
+            let (Some(Sql::Real(fetched)), Some(Sql::Text(text))) = (row.first(), row.get(1))
+            else {
+                continue;
+            };
+            let Ok(data) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            let pearl = &data["pearl-2"];
+            let Some(brl) = pearl["brl"].as_f64().filter(|x| x.is_finite() && *x > 0.0) else {
+                continue;
+            };
+            let usd = pearl["usd"].as_f64().filter(|x| x.is_finite() && *x > 0.0);
+            let stamp = pearl["last_updated_at"]
+                .as_f64()
+                .filter(|x| x.is_finite() && *x > 0.0)
+                .unwrap_or(*fetched);
+            // A mesma cotação volta em várias consultas seguidas: um ponto por horário.
+            if points.last().is_some_and(|last| last.0 >= stamp) {
+                continue;
+            }
+            points.push((stamp, brl, usd));
+        }
+        Ok(points)
+    }
+}
+
+#[cfg(test)]
+mod price_tests {
+    use super::*;
+
+    #[test]
+    fn price_points_read_only_dedup_and_skip_invalid() {
+        let dir = std::env::temp_dir().join(format!("hp-price-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.sqlite3");
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE finance_sources (wallet TEXT NOT NULL, source TEXT NOT NULL, \
+                 fetched_at REAL NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY(wallet,source,fetched_at));",
+            )
+            .unwrap();
+            let rows = [
+                (
+                    "w",
+                    "price",
+                    100.0,
+                    r#"{"pearl-2":{"brl":7.5,"usd":1.3,"last_updated_at":90.0}}"#,
+                ),
+                (
+                    "w",
+                    "price",
+                    160.0,
+                    r#"{"pearl-2":{"brl":7.5,"usd":1.3,"last_updated_at":90.0}}"#,
+                ),
+                ("w", "price", 220.0, r#"{"pearl-2":{"brl":7.7}}"#),
+                ("w", "price", 280.0, r#"{"pearl-2":{"brl":null}}"#),
+                ("w", "price", 300.0, "não é json"),
+                ("w", "balance", 310.0, r#"{"pearl-2":{"brl":9.0}}"#),
+                ("x", "price", 320.0, r#"{"pearl-2":{"brl":9.0}}"#),
+            ];
+            for (wallet, source, at, data) in rows {
+                db.execute(
+                    "INSERT INTO finance_sources VALUES (?,?,?,?)",
+                    rusqlite::params![wallet, source, at, data],
+                )
+                .unwrap();
+            }
+        }
+        let reader = HistoryReader::open(&path).unwrap();
+        let points = reader.price_points("w", 0.0).unwrap();
+        assert_eq!(points, vec![(90.0, 7.5, Some(1.3)), (220.0, 7.7, None)]);
+        assert_eq!(reader.price_points("w", 200.0).unwrap().len(), 1);
+        let missing = HistoryReader::open(&dir.join("ausente.sqlite3")).unwrap();
+        assert!(missing.price_points("w", 0.0).unwrap().is_empty());
+        drop(reader);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

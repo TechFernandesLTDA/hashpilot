@@ -37,6 +37,7 @@ flowchart LR
 | `config.py` | Configuração local e caminhos por plataforma; endereço público padrão do autor |
 | `bootstrap.py` | Restaura o snapshot incluído apenas quando os arquivos locais de destino não existem |
 | `finance.py` | Consultas públicas, cache e snapshots de saldo/recompensas |
+| `monitor_market.py` | Cartão "Venda de PRL": roda `hashpilot market advice --json` (Rust, `hashpilot-finance::market`) numa thread a cada 15 min e só exibe; regras em [venda-prl.md](venda-prl.md) |
 | `valuation.py` | Conversões indicativas PRL → BRL/USD/BTC, sem operações financeiras |
 | `payout.py` | Progresso para o mínimo confirmado e estimativa de envio |
 | `history.py` | Escrita SQLite em thread própria, eventos, migração e recuperação |

@@ -6,6 +6,7 @@
 
 mod history;
 mod logs;
+mod market;
 mod nvidia;
 mod release;
 mod rig_cli;
@@ -74,6 +75,14 @@ Uso:
                                          e o que o comutador decidiria. Só lê; não grava nem troca nada
                                          Proxy Stratum local da contribuição opcional (como
                                          contribution.py); roda até Ctrl+C
+  hashpilot market advice [--json] [--cache <arquivo>] [--ai] [--offline] [--state-dir D] [--now EPOCH]
+                                         Cotação da PRL (BRL/USD, variação 24 h/7 d/30 d), indicadores
+                                         (MM7, MM30, RSI14, Bollinger 20 d, faixa de 60 d, volume) e
+                                         recomendação de venda por regras fixas sobre o PRL conhecido
+                                         (pool + pagamentos, ou sell_strategy.holdings_prl). Fonte:
+                                         CoinGecko 90 d; reserva: cache e histórico local. Só grava o
+                                         cache de --cache; --ai pede um comentário ao Ollama local.
+                                         Não é recomendação financeira
   hashpilot gpu-agent --control --miner-pid PID --uuid U [--index N] [--miner-index N]
                 [--duration S] [--objective O] [--profile P] [--state-dir D]
                 [--monitor-state-dir D] [--log-dir D] [--miner-log L] [--project-dir P]
@@ -113,6 +122,14 @@ fn main() -> ExitCode {
         Some("contribution") => contribution_command(&arguments[1..]),
         Some("gpu-agent") => gpu_agent_command(&arguments[1..]),
         Some("coins") => coins_command(&arguments[1..]),
+        Some("market") => match market::command(&arguments[1..]) {
+            Ok(market::Output::Text(text)) => {
+                println!("{text}");
+                return ExitCode::SUCCESS;
+            }
+            Ok(market::Output::Json(value)) => Ok(value),
+            Err(failure) => Err(failure),
+        },
         Some(other) => Err(Failure::Usage(format!("comando desconhecido: {other}"))),
     };
     match result {

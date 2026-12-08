@@ -9,6 +9,7 @@
 
 pub mod collector;
 pub mod fetch;
+pub mod market;
 pub mod model;
 
 pub use collector::{

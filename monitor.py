@@ -32,6 +32,7 @@ from tray import WindowsTray
 from bootstrap import restore_bundled_data
 from rig_panel import RigCards, project_selected, totals, show_identity
 from app_update import build_identity
+from monitor_market import MarketAdvisor, describe as describe_market
 import monitor_theme as theme
 import ui_kit as ui
 from monitor_theme import ACCENT, ASSET_DIR, BG, BORDER, BRAND_NAVY, CARD, ERROR, SIDEBAR, SURFACE, TEXT, TEXT_SECONDARY, TEXT_TERTIARY, WARNING  # noqa: F401
@@ -336,6 +337,8 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
         self.collector = Collector(self.history)
         self.finance_collector = PortfolioFinanceCollector(STATE_DIR, self.history)
         self.finance_state = {}
+        self.market_advisor = MarketAdvisor(STATE_DIR)
+        self.market_texts = describe_market({})
         from gpu_runtime import GPURuntime
         self.gpu_runtime = GPURuntime()
         self.last_data = None
@@ -585,7 +588,7 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
             ("today", "Hoje · observado parcial"), ("pool", "Acumulado na pool"),
             ("week", "Projeção · próximos 7 dias"), ("month", "Projeção · próximos 30 dias"),
             ("payout_eta", "Próximo pagamento · estimativa"), ("payout_remaining", "Falta gerar para o mínimo"),
-            ("price", "Cotação atual · 1 PRL"), ("thermal", "Controle térmico"), ("history", "Histórico permanente")]):
+            ("price", "Cotação atual · 1 PRL"), ("sell", "Venda de PRL · regras fixas"), ("thermal", "Controle térmico"), ("history", "Histórico permanente")]):
             ui.label(grid, title, "small", tone="secondary", bg=grid.bg).grid(row=row, column=0, sticky="w", pady=ui.px(window, 2))
             value = ui.label(grid, "—", "label", bg=grid.bg, anchor="e", wraplength=ui.px(window, 325), justify="right")
             value.grid(row=row, column=1, sticky="e", padx=(ui.px(window, 12), 0), pady=ui.px(window, 2))
@@ -639,6 +642,7 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
             "pool": money(model.get("accumulated_brl")),
             "week": money(forecast.get("brl_7days")), "month": money(forecast.get("brl_30days")),
             "price": money(model.get("price_brl")),
+            "sell": getattr(self, "market_texts", {}).get("summary", "consultando…"),
             "payout_eta": payout.get("eta_label") or "Aguardando dados da pool",
             "payout_remaining": format_prl(payout.get("remaining_prl")),
             "thermal": 'Inativo · minerador parado' if data.get('miner_running') is False else thermal_description(data.get("thermal_control"), compact=True),
@@ -890,6 +894,7 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
         def timestamp(value):
             value = safe_number(value)
             return dt.datetime.fromtimestamp(value).strftime("%d/%m %H:%M") if value else "N/D"
+        self.refresh_market()
         miner = self.last_data.get("miner", {}) if self.last_data else {}
         fresh = bool(self.last_data and self.last_data.get("miner_running") and miner.get("hashrate_at") and time.time()-miner["hashrate_at"] < 180 and not miner.get("paused"))
         devices=((self.last_data or {}).get('rig') or {}).get('devices') or []
@@ -956,7 +961,7 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
         quote_usd = safe_number(model.get("price_usd"))
         self.quote.configure(text="1 PRL = "+format_brl(price)+(f" · US$ {quote_usd:.4f}".replace(".",",") if quote_usd is not None else " · USD N/D")+"     |     1 BTC = "+format_brl(model.get("price_btc_brl")))
         stale = bool(model.get("errors") or model.get("btc_price_stale") or (model.get("price_at") and time.time()-model["price_at"]>180))
-        self.quote_note.configure(text="Cotação PRL: "+timestamp(model.get("price_at"))+" · BTC: "+timestamp(model.get("btc_price_at"))+" · Pool: "+timestamp(model.get("pool_at"))+(" · cache/desatualizado" if stale else " · atualização 60 s"),fg=WARNING if stale else TEXT_TERTIARY)
+        self.quote_note.configure(text="Cotação PRL: "+timestamp(model.get("price_at"))+" · BTC: "+timestamp(model.get("btc_price_at"))+" · Pool: "+timestamp(model.get("pool_at"))+(" · cache/desatualizado" if stale else " · atualização 60 s")+"\n"+getattr(self, "market_texts", {}).get("changes", ""),fg=WARNING if stale else TEXT_TERTIARY)
         self.finance_pay_summary.configure(text="Pagamento real em PRL · Carteira "+(wallet[:12]+"—"+wallet[-8:] if wallet else "não configurada")+" · Mínimo "+format_prl(threshold)+" · Falta "+format_prl(payout.get("remaining_prl"))+"\n"+str(payout.get("eta_label") or "Estimativa aguardando dados"))
         partial = model.get("periods",{}).get("day",{})
         support_note=' Ajuda opcional de 5% configurada já descontada da projeção.' if (model.get('support_contribution') or {}).get('enabled') else ''
@@ -982,6 +987,21 @@ class Monitor(MonitorLayoutMixin, tk.Tk):
             (STATE_DIR/"finance-latest.json").write_text(json.dumps(model,ensure_ascii=False,indent=2),encoding="utf-8")
         except OSError:
             pass
+
+    def refresh_market(self):
+        """Recomendação de venda da PRL: consulta o Rust em segundo plano a cada 15 min."""
+        advisor = getattr(self, "market_advisor", None)
+        if advisor is None:
+            return
+        try:
+            self.market_texts = describe_market(advisor.poll())
+        except Exception:  # noqa: BLE001 - a recomendação é acessória; o painel segue.
+            exception_once(LOG, "market-advice", "Falha ao montar a recomendação de venda")
+            return
+        texts = self.market_texts
+        for widget, key in ((self.market_headline, "headline"), (self.market_amount, "amount"), (self.market_reasons, "reasons"),
+                            (self.market_ai, "ai"), (self.market_footer, "footer")):
+            widget.configure(text=texts.get(key, ""))
 
     def apply(self, data):
         devices=(data.get('rig') or {}).get('devices') or []

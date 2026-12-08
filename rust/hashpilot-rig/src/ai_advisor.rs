@@ -407,6 +407,26 @@ impl OllamaAdvisor {
     }
 
     pub fn advise(&self, context: &Value) -> AiResult<Value> {
+        parse_advice(&self.generate(&self.payload(context))?)
+    }
+
+    /// Comentário em texto livre (ex.: momento do preço da Pearl), com as mesmas garantias:
+    /// Ollama local, sem proxy, CPU, resposta limitada. Quem chama decide tudo o mais; o
+    /// texto só acompanha uma saída já calculada.
+    pub fn comment(&self, system: &str, prompt: &str) -> AiResult<String> {
+        let payload = json!({"model": self.model, "stream": false, "keep_alive": 0,
+            "options": {"num_gpu": 0, "num_ctx": 2048, "num_predict": 220, "temperature": 0.2},
+            "system": system, "prompt": prompt});
+        let text = self.generate(&payload)?;
+        let text = text.as_str().map(str::trim).unwrap_or_default();
+        if text.is_empty() {
+            return Err(AiError::value("Resposta vazia da IA"));
+        }
+        Ok(text.chars().take(1200).collect())
+    }
+
+    /// `POST /api/generate` e o campo `response` da resposta.
+    fn generate(&self, payload: &Value) -> AiResult<Value> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
             .timeout_global(Some(Duration::from_secs_f64(self.timeout)))
@@ -416,7 +436,7 @@ impl OllamaAdvisor {
         let response = agent
             .post(&format!("{}/api/generate", self.endpoint))
             .header("Content-Type", "application/json")
-            .send(dumps_default(&self.payload(context)).as_bytes())
+            .send(dumps_default(payload).as_bytes())
             .map_err(|error| AiError::of("URLError", format!("<urlopen error {error}>")))?;
         let status = response.status();
         if !status.is_success() {
@@ -444,7 +464,7 @@ impl OllamaAdvisor {
         let Some(text) = decoded.get("response") else {
             return Err(AiError::of("KeyError", "'response'"));
         };
-        parse_advice(text)
+        Ok(text.clone())
     }
 }
 
