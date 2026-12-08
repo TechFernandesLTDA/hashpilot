@@ -264,6 +264,7 @@ dependencies = [
 name = "hashpilot-cli"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "hashpilot-core",
  "hashpilot-finance",
  "hashpilot-history",

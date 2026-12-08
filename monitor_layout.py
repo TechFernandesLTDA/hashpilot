@@ -82,7 +82,7 @@ class MonitorLayoutMixin:
     def build_finance(self):
         parent = self.finance_tab
         parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(2, weight=1)
+        parent.rowconfigure(3, weight=1)
         quote_row = tk.Frame(parent, bg=SURFACE)
         quote_row.grid(row=0, column=0, sticky="ew", pady=(0, ui.px(self, 4)))
         self.finance_wallet_filter = ttk.Combobox(quote_row, state="readonly", width=23, values=["Todas as carteiras"])
@@ -93,8 +93,36 @@ class MonitorLayoutMixin:
         self.quote.pack(side="left", fill="x", expand=True)
         self.quote_note = ui.label(parent, "Cotações e pool a cada 60 s", "caption", tone="tertiary")
         self.quote_note.grid(row=1, column=0, sticky="ew", pady=(0, ui.px(self, 8)))
+        # Cotação e recomendação de venda (calculadas pelo `hashpilot market advice`, em Rust).
+        # Motivos, comentário da IA e fonte ficam recolhidos para não espremer a tabela e o gráfico.
+        market = ui.Card(parent, padding="sm")
+        market.grid(row=2, column=0, sticky="ew", pady=(0, ui.px(self, 8)))
+        header = tk.Frame(market, bg=market.bg)
+        header.pack(fill="x")
+        self.market_toggle = ui.Button(header, "Ver motivos", self.toggle_market_details, variant="secondary", size="sm", bg=market.bg)
+        self.market_toggle.pack(side="right")
+        ui.label(header, "Não é recomendação financeira", "caption", tone="tertiary", bg=market.bg).pack(side="right", padx=(0, ui.px(self, 10)))
+        self.market_headline = ui.label(header, "Venda de PRL: consultando…", "h3", bg=market.bg)
+        self.market_headline.pack(side="left", fill="x", expand=True)
+        self.market_amount = ui.label(market, "", "body", bg=market.bg)
+        self.market_amount.pack(fill="x", pady=(ui.px(self, 2), 0))
+        self.market_details = tk.Frame(market, bg=market.bg)
+        self.market_reasons = ui.label(self.market_details, "", "small", tone="secondary", bg=market.bg)
+        self.market_reasons.pack(fill="x", pady=(ui.px(self, 4), 0))
+        self.market_ai = ui.label(self.market_details, "", "small", tone="secondary", bg=market.bg)
+        self.market_ai.pack(fill="x", pady=(ui.px(self, 4), 0))
+        self.market_footer = ui.label(self.market_details, "", "caption", tone="tertiary", bg=market.bg)
+        self.market_footer.pack(fill="x", pady=(ui.px(self, 4), 0))
+        self.market_details_visible = False
+
+        def wrap_market(event):
+            width = max(ui.px(self, 240), event.width - ui.px(self, 36))
+            for widget in (self.market_amount, self.market_reasons, self.market_ai, self.market_footer):
+                widget.configure(wraplength=width)
+
+        market.bind("<Configure>", wrap_market, add="+")
         table_frame = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
-        table_frame.grid(row=2, column=0, sticky="nsew")
+        table_frame.grid(row=3, column=0, sticky="nsew")
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
         self.finance_table = ttk.Treeview(table_frame, columns=("prl", "brl", "usd", "btc"), show="tree headings", height=9, style="Finance.Treeview", selectmode="none")
@@ -110,14 +138,23 @@ class MonitorLayoutMixin:
             self.finance_table.insert("", "end", iid=key, text=title, values=("N/D",)*4, tags=("forecast",) if key.startswith("forecast") else ())
         self.finance_table.tag_configure("forecast", foreground=WARNING)
         self.money_chart = Chart(parent, "Créditos observados · em reais à cotação atual", theme.CHART["money"], "R$", window=30*86400)
-        self.money_chart.grid(row=3, column=0, sticky="nsew", pady=(ui.px(self, 12), ui.px(self, 8)))
-        parent.rowconfigure(3, weight=1)
+        self.money_chart.grid(row=4, column=0, sticky="nsew", pady=(ui.px(self, 12), ui.px(self, 8)))
+        parent.rowconfigure(4, weight=1)
         self.finance_pay_summary = ui.label(parent, "Pagamento em PRL · aguardando dados", "body", justify="left")
-        self.finance_pay_summary.grid(row=4, column=0, sticky="ew", pady=(0, ui.px(self, 4)))
+        self.finance_pay_summary.grid(row=5, column=0, sticky="ew", pady=(0, ui.px(self, 4)))
         self.finance_explanation = ui.label(parent, "", "small", tone="secondary")
-        self.finance_explanation.grid(row=5, column=0, sticky="ew", pady=(0, ui.px(self, 4)))
+        self.finance_explanation.grid(row=6, column=0, sticky="ew", pady=(0, ui.px(self, 4)))
         self.finance_sources = ui.label(parent, "", "caption", tone="tertiary")
-        self.finance_sources.grid(row=6, column=0, sticky="ew")
+        self.finance_sources.grid(row=7, column=0, sticky="ew")
+
+    def toggle_market_details(self):
+        """Mostra ou recolhe os motivos da recomendação de venda e o comentário da IA."""
+        self.market_details_visible = not self.market_details_visible
+        if self.market_details_visible:
+            self.market_details.pack(fill="x")
+        else:
+            self.market_details.pack_forget()
+        self.market_toggle.configure(text="Ocultar motivos" if self.market_details_visible else "Ver motivos")
 
     def sync_navigation(self, event=None):
         """Barra lateral e título da página seguem o Notebook (também ao restaurar a aba salva)."""
@@ -292,8 +329,10 @@ class MonitorLayoutMixin:
         for column, share in (("#0", .24), ("prl", .19), ("brl", .18), ("usd", .18), ("btc", .21)):
             self.finance_table.column(column, width=int((page_width-4)*share), minwidth=80)
         table_height = rowheight*9+31
-        self.finance_tab.rowconfigure(2, weight=0, minsize=table_height)
-        self.finance_tab.rowconfigure(3, weight=1, minsize=85)
+        # Linha 2: cartão de venda (altura natural); 3: tabela; 4: gráfico.
+        self.finance_tab.rowconfigure(2, weight=0, minsize=0)
+        self.finance_tab.rowconfigure(3, weight=0, minsize=table_height)
+        self.finance_tab.rowconfigure(4, weight=1, minsize=85)
         self.money_chart.configure(height=100 if compact else 170)
         self.layout_profile = {"width": width, "height": height, "compact": compact, "body_font": body, "rowheight": rowheight,
                                "sidebar": sidebar_px, "content_width": content_width, "page_wrap": page_wrap}
