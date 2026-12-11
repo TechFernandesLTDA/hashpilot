@@ -34,3 +34,5 @@ O pacote oficial (34.828.502 bytes) foi baixado para a memória e conferido sem 
 | Caminho no pacote | Padrão (`SRBMiner-Multi-3-9-3/SRBMiner-MULTI.exe`), sem `archive_member` |
 
 As entradas foram sincronizadas em `miner_update.CATALOG`, `rust/hashpilot-rig/src/miner_install.rs` (golden `rig_support`), `Permissao-Defender.ps1` e `Referencia-Comum.ps1`. Na ativação, o serviço guarda a versão anterior e volta para ela sozinho se não houver hashrate válido em 180 s.
+
+Revisão seguinte: [SRBMiner 3.9.4](srbminer-3.9.4.md).
