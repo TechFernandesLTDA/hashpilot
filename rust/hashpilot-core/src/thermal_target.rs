@@ -8,7 +8,7 @@
 //! Os textos de motivo e os arredondamentos são os do Python: `round()` e `:.0f`
 //! arredondam empates para o par, e a ventoinha aparece como `str(float)`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::text::py_float_repr;
 
@@ -38,6 +38,16 @@ pub const MEMORY_TIE_FRACTION: f64 = 0.005;
 /// Em 06/12/2026 22:30:13 uma única leitura em P5→P3 (5001 com 810 travado, 2 s) marcou 810
 /// como inalcançável; o controlador passou 4 dias em 5001 (~10 W a mais e ~1,2 TH/s a menos).
 pub const MEMORY_MISMATCH_CONFIRM_S: f64 = 20.0;
+/// Candidato em teste (não o melhor atual) acima do alvo + 1 °C por este tempo, em qualquer
+/// momento da janela, é desclassificado na hora. Medido de 05/12 a 12/12/2026 na RTX 3070: em 11
+/// de 15 janelas de 6801 a placa passou de 77 °C nos primeiros 8 min (máxima 78,1 °C).
+pub const MEMORY_HOT_ABORT_S: f64 = 6.0;
+/// Candidato que perde tantas rodadas seguidas passa a ser pulado: 1 rodada, depois 2, até
+/// [`MEMORY_SKIP_MAX_ROUNDS`]; volta a ser medido entre os saltos e zera o placar se vencer.
+pub const MEMORY_LOSS_STREAK: u32 = 2;
+pub const MEMORY_SKIP_MAX_ROUNDS: u32 = 4;
+/// Nenhum perdedor fica sem medição por mais que isto, mesmo suspenso (o clima e a pool mudam).
+pub const MEMORY_SKIP_MAX_AGE_S: f64 = 72.0 * 3600.0;
 
 /// `f"{value:.0f}"` do Python (empate para o par, sem `-0`).
 fn whole(value: f64) -> String {
@@ -335,6 +345,14 @@ pub struct MemoryExplorer {
     pub reached: BTreeSet<u64>,
     /// Desde quando a leitura difere do clock pedido (confirmação de "inalcançável").
     pub mismatch_since: Option<f64>,
+    /// Desde quando o candidato em teste está acima do alvo + 1 °C.
+    pub hot_since: Option<f64>,
+    /// Clock → rodadas seguidas perdidas.
+    pub losses: BTreeMap<u64, u32>,
+    /// Clock → rodadas que ainda vai pular.
+    pub skip: BTreeMap<u64, u32>,
+    /// Clock → fim da última rodada em que foi medido.
+    pub measured_at: BTreeMap<u64, f64>,
 }
 
 impl MemoryExplorer {
@@ -369,6 +387,10 @@ impl MemoryExplorer {
             round_best_before: None,
             reached: BTreeSet::new(),
             mismatch_since: None,
+            hot_since: None,
+            losses: BTreeMap::new(),
+            skip: BTreeMap::new(),
+            measured_at: BTreeMap::new(),
         }
     }
 
@@ -404,6 +426,37 @@ impl MemoryExplorer {
             .iter()
             .copied()
             .filter(|clock| !self.is_unreachable(*clock))
+            .collect();
+        // Perdedor recente fica fora desta rodada; cada rodada pulada desconta uma.
+        let skipped: Vec<f64> = usable
+            .iter()
+            .copied()
+            .filter(|clock| {
+                Some(*clock) != self.best_mhz
+                    && self.skip.get(&key(*clock)).is_some_and(|left| *left > 0)
+                    && now
+                        - self
+                            .measured_at
+                            .get(&key(*clock))
+                            .copied()
+                            .unwrap_or(f64::NEG_INFINITY)
+                        < MEMORY_SKIP_MAX_AGE_S
+            })
+            .collect();
+        // Medição velha demais: volta a ser medido nesta rodada.
+        self.skip
+            .retain(|clock, _| skipped.iter().any(|kept| key(*kept) == *clock));
+        for clock in &skipped {
+            if let Some(left) = self.skip.get_mut(&key(*clock)) {
+                *left -= 1;
+                if *left == 0 {
+                    self.skip.remove(&key(*clock));
+                }
+            }
+        }
+        let usable: Vec<f64> = usable
+            .into_iter()
+            .filter(|clock| !skipped.contains(clock))
             .collect();
         let best = self.best_mhz.filter(|best| usable.contains(best));
         self.queue = best
@@ -485,6 +538,19 @@ impl MemoryExplorer {
             }
             return None;
         }
+        if temp.is_some_and(|temp| temp > self.target_c + 1.0)
+            && self.best_mhz.is_some()
+            && Some(current) != self.best_mhz
+        {
+            // Teste que estoura o alvo: desclassifica já, sem esperar o fim da janela.
+            let since = *self.hot_since.get_or_insert(now);
+            if now - since >= MEMORY_HOT_ABORT_S {
+                self.set_score(current, 0.0);
+                return self.next(now);
+            }
+        } else {
+            self.hot_since = None;
+        }
         let elapsed = now - self.applied_at;
         if elapsed < MEMORY_SETTLE_S {
             return None;
@@ -533,6 +599,27 @@ impl MemoryExplorer {
         self.hot = false;
         self.errors_at_start = None;
         self.mismatch_since = None;
+        self.hot_since = None;
+    }
+
+    /// Fim de rodada: quem foi medido e não venceu soma uma derrota; o vencedor zera.
+    fn count_losses(&mut self, best: f64, now: f64) {
+        for (clock, _) in &self.scores {
+            self.measured_at.insert(key(*clock), now);
+            if *clock == best {
+                continue;
+            }
+            let lost = self.losses.entry(key(*clock)).or_insert(0);
+            *lost += 1;
+            if *lost >= MEMORY_LOSS_STREAK {
+                let rounds = 2u32
+                    .saturating_pow(*lost - MEMORY_LOSS_STREAK)
+                    .min(MEMORY_SKIP_MAX_ROUNDS);
+                self.skip.insert(key(*clock), rounds);
+            }
+        }
+        self.losses.remove(&key(best));
+        self.skip.remove(&key(best));
     }
 
     fn next(&mut self, now: f64) -> Option<f64> {
@@ -587,7 +674,10 @@ impl MemoryExplorer {
                 best = clock;
             }
         }
-        if self.reexplore_backoff {
+        self.count_losses(best, now);
+        // Rodada em que todos os rivais estavam suspensos não comparou nada: o intervalo fica.
+        let compared = self.scores.iter().any(|(clock, _)| *clock != best);
+        if self.reexplore_backoff && compared {
             self.reexplore_after_s = if self.round_best_before == Some(best) {
                 (self.reexplore_after_s * 2.0).min(MEMORY_REEXPLORE_MAX_S)
             } else {

@@ -2909,6 +2909,8 @@ EXPLORER_SCENARIOS = [
         "hot_at": 6801,
     },
     {"name": "um_candidato", "seed": 14, "candidates": [810], "steps": 200},
+    # 6801 quente: na 1ª rodada (sem referência) mede até o fim; nas seguintes sai em segundos.
+    {"name": "perdedor_quente", "seed": 16, "candidates": [6801, 810], "steps": 4500, "hot_at": 6801},
     {"name": "tudo_inalcancavel", "seed": 15, "candidates": [9001, 8001], "steps": 600, "cap": 6801},
 ]
 
@@ -2951,6 +2953,8 @@ def explorer_trace(scenario):
         "power": {str(clock): watts for clock, watts in explorer.power.items()},
         "explored_at": finite_or_text(explorer.explored_at),
         "candidates": explorer.candidates,
+        "losses": {str(clock): count for clock, count in sorted(explorer.losses.items())},
+        "skip": {str(clock): count for clock, count in sorted(explorer.skip.items())},
     }
     return {"kind": "explorer", "name": scenario["name"], "scenario": scenario, "rows": rows, "state": state}
 
@@ -3048,6 +3052,13 @@ EXPLORER_SCRIPTS = {
         "revenue": 1.0,
         "price": 0.0,
     },
+    # Perdedor seguido (rodadas de 6 h): medido, medido, pula 1, medido, pula 2, medido; termina suspenso por 4.
+    "perdedor_volta_aos_poucos": {
+        "candidates": [6801, 810],
+        "rate": {6801: [99.0], 810: [100.0]},
+        "power": {6801: 152.0, 810: 140.0},
+        "steps": 15000,
+    },
     "melhor_primeiro_na_reexploracao": {
         "candidates": [7001, 6801, 810],
         "rate": {7001: [99.0], 6801: [100.0], 810: [98.0]},
@@ -3119,6 +3130,8 @@ def explorer_script(name, scenario):
         "power": {str(clock): watts for clock, watts in explorer.power.items()},
         "explored_at": finite_or_text(explorer.explored_at),
         "candidates": explorer.candidates,
+        "losses": {str(clock): count for clock, count in sorted(explorer.losses.items())},
+        "skip": {str(clock): count for clock, count in sorted(explorer.skip.items())},
     }
     return {"kind": "explorer", "name": name, "scenario": scenario, "rows": rows, "state": state}
 

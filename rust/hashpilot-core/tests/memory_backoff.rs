@@ -46,9 +46,9 @@ fn sem_espacamento_reexplora_a_cada_6_horas() {
     let mut explorer = MemoryExplorer::new(&[6801.0, 810.0], 76.0);
     explorer.best_mhz = Some(810.0);
     let rate = |clock: f64, _: f64| if clock > 1000.0 { 77.4 } else { 78.5 };
-    let times = probes(&mut explorer, 40.0 * HOUR, 6801.0, &rate);
-    assert_eq!(gaps(&times), vec![6.0; gaps(&times).len()]);
-    assert!(times.len() >= 6);
+    let times = probes(&mut explorer, 100.0 * HOUR, 6801.0, &rate);
+    // Rodadas a cada 6 h; o perdedor some de 1, 2 e depois 4 rodadas seguidas.
+    assert_eq!(gaps(&times), vec![6.0, 12.0, 18.0, 30.0, 30.0]);
     assert_eq!(explorer.reexplore_after_s, MEMORY_REEXPLORE_S);
 }
 
@@ -59,7 +59,9 @@ fn mesmo_melhor_dobra_o_intervalo_ate_72_horas() {
     explorer.reexplore_backoff = true;
     let rate = |clock: f64, _: f64| if clock > 1000.0 { 77.4 } else { 78.5 };
     let times = probes(&mut explorer, 300.0 * HOUR, 6801.0, &rate);
-    assert_eq!(gaps(&times), vec![12.0, 24.0, 48.0, 72.0, 72.0]);
+    // Intervalo dobrando e o perdedor suspenso, mas nunca sem medição por mais de 72 h
+    // (MEMORY_SKIP_MAX_AGE_S) no início de uma rodada.
+    assert_eq!(gaps(&times), vec![12.0, 48.0, 96.0]);
     assert_eq!(explorer.best_mhz, Some(810.0));
     assert_eq!(explorer.reexplore_after_s, MEMORY_REEXPLORE_MAX_S);
 }
@@ -77,7 +79,7 @@ fn melhor_novo_volta_a_6_horas() {
     };
     let mut now = 0.0;
     let mut changed_at = None;
-    while now < 60.0 * HOUR {
+    while now < 120.0 * HOUR {
         let current = explorer.current_mhz.unwrap_or(810.0);
         explorer.step(
             now,

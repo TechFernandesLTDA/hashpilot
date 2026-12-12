@@ -171,6 +171,8 @@ fn memory_explorer_traces_match_python() {
             "power": explorer.power.iter().map(|(clock, watts)| (format!("{:?}", f64::from_bits(*clock)), json!(watts))).collect::<serde_json::Map<_, _>>(),
             "explored_at": stamp(explorer.explored_at),
             "candidates": explorer.candidates,
+            "losses": explorer.losses.iter().map(|(clock, count)| (format!("{:?}", f64::from_bits(*clock)), json!(count))).collect::<serde_json::Map<_, _>>(),
+            "skip": explorer.skip.iter().map(|(clock, count)| (format!("{:?}", f64::from_bits(*clock)), json!(count))).collect::<serde_json::Map<_, _>>(),
         });
         assert!(
             close(&rust, state),

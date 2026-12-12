@@ -39,6 +39,16 @@ MEMORY_TIE_FRACTION = 0.005
 # Em 06/12/2026 22:30:13 uma única leitura em P5→P3 (5001 com 810 travado, 2 s) marcou 810 como
 # inalcançável; o controlador passou 4 dias em 5001 (~10 W a mais e ~1,2 TH/s a menos).
 MEMORY_MISMATCH_CONFIRM_S = 20.0
+# Candidato em teste (não o melhor atual) acima do alvo + 1 °C por este tempo, em qualquer momento
+# da janela, é desclassificado na hora. Medido de 05/12 a 12/12/2026 na RTX 3070: em 11 de 15 janelas
+# de 6801 a placa passou de 77 °C nos primeiros 8 min (máxima 78,1 °C), por 20 a 170 s seguidos.
+MEMORY_HOT_ABORT_S = 6.0
+# Candidato que perde tantas rodadas seguidas passa a ser pulado: 1 rodada, depois 2, até
+# MEMORY_SKIP_MAX_ROUNDS; volta a ser medido entre os saltos e zera o placar se vencer.
+MEMORY_LOSS_STREAK = 2
+MEMORY_SKIP_MAX_ROUNDS = 4
+# Nenhum perdedor fica sem medição por mais que isto, mesmo suspenso (o clima e a pool mudam).
+MEMORY_SKIP_MAX_AGE_S = 72 * 3600.0
 
 
 @dataclass
@@ -71,6 +81,11 @@ class MemoryExplorer:
     # por queda da pool, por exemplo), volta a ser candidato na rodada seguinte.
     reached: set = field(default_factory=set)
     mismatch_since: float | None = None
+    hot_since: float | None = None
+    # clock -> rodadas seguidas perdidas / rodadas que ainda vai pular.
+    losses: dict = field(default_factory=dict)
+    skip: dict = field(default_factory=dict)
+    measured_at: dict = field(default_factory=dict)  # clock -> fim da última rodada em que foi medido
 
     def score(self, rate, watts):
         if (self.objective == "profit" and self.revenue_per_ths_day and self.price_kwh is not None
@@ -84,7 +99,17 @@ class MemoryExplorer:
     def _start_round(self, now):
         # O melhor conhecido primeiro (referência), depois os demais.
         usable = [c for c in self.candidates if c not in self.unreachable]
-        order = ([self.best_mhz] if self.best_mhz in usable else []) + [c for c in usable if c != self.best_mhz]
+        # Perdedor recente fica fora desta rodada; cada rodada pulada desconta uma.
+        skipped = [c for c in usable if c != self.best_mhz and self.skip.get(c, 0) > 0
+                   and now - self.measured_at.get(c, float("-inf")) < MEMORY_SKIP_MAX_AGE_S]
+        for clock in [c for c in self.skip if c not in skipped]:
+            del self.skip[clock]  # medição velha demais: volta a ser medido nesta rodada
+        for clock in skipped:
+            self.skip[clock] -= 1
+            if not self.skip[clock]:
+                del self.skip[clock]
+        usable = [c for c in usable if c not in skipped]
+        order =([self.best_mhz] if self.best_mhz in usable else []) + [c for c in usable if c != self.best_mhz]
         self.queue = order
         self.scores = {}
         self.explored_at = now
@@ -133,6 +158,16 @@ class MemoryExplorer:
                 self.queue = [c for c in self.queue if c != self.current_mhz]
                 self._begin(self.current_mhz, now, error_count)
             return None
+        if (temp is not None and temp > self.target_c + 1.0 and self.best_mhz is not None
+                and self.current_mhz != self.best_mhz):
+            # Teste que estoura o alvo: desclassifica já, sem esperar o fim da janela.
+            if self.hot_since is None:
+                self.hot_since = now
+            if now - self.hot_since >= MEMORY_HOT_ABORT_S:
+                self.scores[self.current_mhz] = 0.0
+                return self._next(now)
+        else:
+            self.hot_since = None
         elapsed = now - self.applied_at
         if elapsed < MEMORY_SETTLE_S:
             return None
@@ -165,6 +200,20 @@ class MemoryExplorer:
         self.current_mhz, self.applied_at = clock, now
         self.samples, self.watts, self.hot, self.errors_at_start = [], [], False, None
         self.mismatch_since = None
+        self.hot_since = None
+
+    def _count_losses(self, best, now):
+        """Fim de rodada: quem foi medido e não venceu soma uma derrota; o vencedor zera."""
+        for clock in self.scores:
+            self.measured_at[clock] = now
+            if clock == best:
+                continue
+            lost = self.losses.get(clock, 0) + 1
+            self.losses[clock] = lost
+            if lost >= MEMORY_LOSS_STREAK:
+                self.skip[clock] = min(2 ** (lost - MEMORY_LOSS_STREAK), MEMORY_SKIP_MAX_ROUNDS)
+        self.losses.pop(best, None)
+        self.skip.pop(best, None)
 
     def _next(self, now):
         if self.queue:
@@ -178,6 +227,7 @@ class MemoryExplorer:
             top = ranked[0][0]
             tied = [clock for score, clock in ranked if score >= top * (1 - MEMORY_TIE_FRACTION)]
             best = min(tied, key=lambda clock: (self.power.get(clock, float("inf")), -self.scores[clock]))
+        self._count_losses(best, now)
         self.best_mhz = best
         changed = best != self.current_mhz
         self._begin(best, now)
