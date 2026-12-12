@@ -401,6 +401,7 @@ desligadas nos goldens, para a paridade continuar provada.
   as reexplorações a cada 6 h passavam ~22 min na memória a 6801 MHz, com hashrate menor e
   ~10 W a mais, sem nunca mudar o resultado (810 MHz). O intervalo não é gravado: depois de
   reiniciar, a primeira rodada completa acontece de qualquer forma.
+  Uma rodada em que todos os rivais estavam suspensos (abaixo) não muda o intervalo.
 - **Limite de clock do núcleo** (`max_core_clock_mhz` no `settings.json`, global ou por GPU em
   `gpu_settings`): o controle por alvo não sobe acima dele, e um limite novo abaixo do clock
   atual reduz até o degrau suportado logo abaixo. Valores fora de 300–3000 MHz são ignorados.

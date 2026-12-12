@@ -287,3 +287,71 @@ class MemoryTieTests(unittest.TestCase):
             if not e.queue and e.best_mhz is not None and e.current_mhz==e.best_mhz and len(e.scores)==2:break
             now+=2
         self.assertEqual(e.best_mhz,810.0)
+
+
+def _run_rounds(explorer, hours, rate, temp=lambda clock, since: 74.0, step=10.0):
+    """Passos de `step` s por `hours` h; devolve (hora, clock) de cada troca pedida."""
+    changes, now = [], 0.0
+    while now < hours * 3600:
+        current = explorer.current_mhz or 810.0
+        since = now - explorer.applied_at
+        out = explorer.step(now, temp(current, since), rate(current), 0, current, 176.0 if current > 1000 else 153.0)
+        if out is not None:
+            changes.append((round(now / 3600, 2), out))
+        now += step
+    return changes
+
+
+class MemoryLoserTests(unittest.TestCase):
+    """Perdedor seguido é suspenso por rodadas crescentes; teste quente sai em segundos.
+
+    Números da RTX 3070 em 05-12/12/2026 (simulação, não medição nova): 810 MHz ~78,5 TH/s
+    a 153 W; 6801 MHz ~77,4 TH/s a 171-176 W, passando de 77 °C nos primeiros minutos."""
+
+    def test_loser_is_skipped_for_growing_rounds(self):
+        e = MemoryExplorer([6801, 810], 76.0, best_mhz=810.0)
+        changes = _run_rounds(e, 100, lambda clock: 77.4 if clock > 1000 else 78.5)
+        probes = [hour for hour, clock in changes if clock == 6801.0]
+        gaps = [round(b - a) for a, b in zip(probes, probes[1:])]
+        self.assertEqual(gaps, [6, 12, 18, 30, 30])
+        self.assertEqual(e.best_mhz, 810.0)
+
+    def test_winner_clears_its_streak(self):
+        e = MemoryExplorer([6801, 810], 76.0, best_mhz=810.0)
+        e.losses, e.skip = {6801.0: 3}, {}
+        _run_rounds(e, 0.5, lambda clock: 80.0 if clock > 1000 else 78.5)
+        self.assertEqual(e.best_mhz, 6801.0)
+        self.assertNotIn(6801.0, e.losses)
+        self.assertEqual(e.losses.get(810.0), 1)
+
+    def test_old_measurement_is_never_skipped(self):
+        e = MemoryExplorer([6801, 810], 76.0, best_mhz=810.0)
+        e.skip, e.measured_at = {6801.0: 4}, {6801.0: -80 * 3600.0}
+        e._start_round(0.0)
+        self.assertEqual(e.queue, [810.0, 6801.0])
+        self.assertNotIn(6801.0, e.skip)
+
+    def test_hot_candidate_is_dropped_within_seconds(self):
+        # Como em 12/12/2026 13:12: 6801 passou de 77 °C aos 32 s e ficou acima por 84 leituras.
+        e = MemoryExplorer([6801, 810], 76.0, best_mhz=810.0)
+        temp = lambda clock, since: 77.5 if clock > 1000 and since >= 30 else 74.0
+        changes = _run_rounds(e, 0.4, lambda clock: 77.4 if clock > 1000 else 78.5, temp, step=2.0)
+        start = next(hour for hour, clock in changes if clock == 6801.0)
+        back = next(hour for hour, clock in changes if clock == 810.0 and hour > start)
+        self.assertLess((back - start) * 3600, 60)
+        self.assertEqual(e.scores[6801.0], 0.0)
+        self.assertEqual(e.best_mhz, 810.0)
+
+    def test_hot_incumbent_is_not_aborted(self):
+        # O melhor atual é a referência: calor nele fica com o controle do núcleo.
+        e = MemoryExplorer([6801, 810], 76.0, best_mhz=810.0)
+        temp = lambda clock, since: 77.5 if clock < 1000 and since < 60 else 74.0
+        changes = _run_rounds(e, 0.4, lambda clock: 77.4 if clock > 1000 else 78.5, temp, step=2.0)
+        self.assertEqual([clock for _, clock in changes][:2], [810.0, 6801.0])
+        self.assertGreater(e.scores.get(810.0, 0), 0)
+
+    def test_short_spike_does_not_abort(self):
+        e = MemoryExplorer([6801, 810], 76.0, best_mhz=810.0)
+        temp = lambda clock, since: 77.5 if clock > 1000 and 30 <= since < 34 else 74.0
+        _run_rounds(e, 0.4, lambda clock: 77.4 if clock > 1000 else 78.5, temp, step=2.0)
+        self.assertGreater(e.scores[6801.0], 0)
