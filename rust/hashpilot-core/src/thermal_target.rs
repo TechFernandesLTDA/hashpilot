@@ -34,6 +34,10 @@ pub const MEMORY_REEXPLORE_S: f64 = 6.0 * 3600.0;
 pub const MEMORY_REEXPLORE_MAX_S: f64 = 72.0 * 3600.0;
 pub const MEMORY_MIN_SAMPLES: usize = 3;
 pub const MEMORY_TIE_FRACTION: f64 = 0.005;
+/// Leitura diferente do clock pedido só vale como "o driver não aplica" se durar este tempo.
+/// Em 06/12/2026 22:30:13 uma única leitura em P5→P3 (5001 com 810 travado, 2 s) marcou 810
+/// como inalcançável; o controlador passou 4 dias em 5001 (~10 W a mais e ~1,2 TH/s a menos).
+pub const MEMORY_MISMATCH_CONFIRM_S: f64 = 20.0;
 
 /// `f"{value:.0f}"` do Python (empate para o par, sem `-0`).
 fn whole(value: f64) -> String {
@@ -326,6 +330,11 @@ pub struct MemoryExplorer {
     pub reexplore_after_s: f64,
     /// O melhor conhecido quando a rodada atual começou.
     pub round_best_before: Option<f64>,
+    /// Clocks que a placa já mostrou aplicados: se um deles cair em `unreachable` (P-state
+    /// ocioso por queda da pool, por exemplo), volta a ser candidato na rodada seguinte.
+    pub reached: BTreeSet<u64>,
+    /// Desde quando a leitura difere do clock pedido (confirmação de "inalcançável").
+    pub mismatch_since: Option<f64>,
 }
 
 impl MemoryExplorer {
@@ -358,6 +367,8 @@ impl MemoryExplorer {
             reexplore_backoff: false,
             reexplore_after_s: MEMORY_REEXPLORE_S,
             round_best_before: None,
+            reached: BTreeSet::new(),
+            mismatch_since: None,
         }
     }
 
@@ -409,7 +420,8 @@ impl MemoryExplorer {
     }
 
     /// O clock de memória a aplicar agora, ou `None` para manter. `actual_mhz` é o clock
-    /// lido da placa: um candidato que o driver não aplica é pulado em vez de medido.
+    /// lido da placa: um candidato que o driver não aplica é pulado em vez de medido. A
+    /// diferença precisa durar [`MEMORY_MISMATCH_CONFIRM_S`]: uma troca de P-state de 2 s não conta.
     pub fn step(
         &mut self,
         now: f64,
@@ -419,11 +431,21 @@ impl MemoryExplorer {
         actual_mhz: Option<f64>,
         power_w: Option<f64>,
     ) -> Option<f64> {
+        let mut mismatch = false;
         if let (Some(actual), Some(current)) = (actual_mhz, self.current_mhz)
             && now - self.applied_at >= 10.0
-            && (actual - current).abs() > 50.0
             && !self.is_unreachable(current)
         {
+            if (actual - current).abs() > 50.0 {
+                let since = *self.mismatch_since.get_or_insert(now);
+                mismatch = now - since >= MEMORY_MISMATCH_CONFIRM_S;
+            } else {
+                self.mismatch_since = None;
+                self.reached.insert(key(current));
+            }
+        }
+        if mismatch && let Some(current) = self.current_mhz {
+            self.mismatch_since = None;
             self.unreachable.insert(key(current));
             self.scores.retain(|(clock, _)| *clock != current);
             if self.best_mhz == Some(current) {
@@ -454,6 +476,9 @@ impl MemoryExplorer {
         };
         if self.queue.is_empty() && Some(current) == self.best_mhz {
             if now - self.explored_at >= self.reexplore_after_s {
+                // Um clock já visto aplicado só saiu por leitura fora do normal: volta a valer.
+                let reached = &self.reached;
+                self.unreachable.retain(|clock| !reached.contains(clock));
                 self.start_round(now);
                 self.queue.retain(|clock| *clock != current);
                 self.begin(current, now);
@@ -507,6 +532,7 @@ impl MemoryExplorer {
         self.watts.clear();
         self.hot = false;
         self.errors_at_start = None;
+        self.mismatch_since = None;
     }
 
     fn next(&mut self, now: f64) -> Option<f64> {
