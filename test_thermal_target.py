@@ -160,7 +160,9 @@ class MemoryExplorerTests(unittest.TestCase):
     def test_resumed_best_that_the_driver_refuses_falls_back_to_a_round(self):
         e=MemoryExplorer([6801,5001,810],76,best_mhz=5001.0);e.explored_at=1000.0
         e.step(2000.0,75,78.0,0)
-        e.step(2020.0,75,78.0,0,6801.0)
+        self.assertIsNone(e.step(2020.0,75,78.0,0,6801.0))  # ainda confirmando
+        self.assertNotIn(5001.0,e.unreachable)
+        e.step(2040.0,75,78.0,0,6801.0)
         self.assertIn(5001.0,e.unreachable);self.assertIsNone(e.best_mhz);self.assertNotEqual(e.current_mhz,5001.0)
 
     def test_starts_with_remembered_best_and_reexplores_after_six_hours(self):
@@ -181,12 +183,47 @@ class MemoryUnreachableTests(unittest.TestCase):
         e=MemoryExplorer([7001,6801,5001],78)
         self.assertEqual(e.step(0,75,80,0,6801),7001.0)
         self.assertIsNone(e.step(4,75,80,0,6801))
-        self.assertEqual(e.step(12,75,80,0,6801),6801.0)
+        self.assertIsNone(e.step(12,75,80,0,6801))  # diferença ainda não confirmada
+        self.assertEqual(e.step(32,75,80,0,6801),6801.0)
         self.assertIn(7001.0,e.unreachable)
         self.assertNotIn(7001.0,e.scores)
-        self.assertIsNone(e.step(14,75,80,0,6801))  # 6801 aplicado: segue medindo
+        self.assertIsNone(e.step(44,75,80,0,6801))  # 6801 aplicado: segue medindo
         e._start_round(100)
-        self.assertNotIn(7001.0,e.queue)
+        self.assertNotIn(7001.0,e.queue)  # nunca aplicado: continua fora
+
+    def test_single_transient_reading_does_not_drop_the_best(self):
+        # 06/12/2026 22:30:13: 810 travado, uma leitura de 2 s em 5001 (P5→P3). Antes, 810 saía da
+        # lista até o controlador reiniciar e a placa ficou 4 dias em 5001.
+        e=MemoryExplorer([7001,6801,5001,810,405],76,best_mhz=810.0);e.explored_at=1000.0
+        self.assertEqual(e.step(2000.0,75,78.0,0,None),810.0)
+        now=2000.0
+        for _ in range(30):
+            now+=2;e.step(now,75,78.0,0,810.0)
+        self.assertIsNone(e.step(now+2,75,78.0,0,5001.0))
+        for _ in range(30):
+            now+=2;self.assertIsNone(e.step(now+2,75,78.0,0,810.0))
+        self.assertNotIn(810.0,e.unreachable)
+        self.assertEqual((e.best_mhz,e.current_mhz),(810.0,810.0))
+        # Na reexploração 810 continua sendo o primeiro medido e 6801/5001 seguem na fila.
+        e.step(1000.0+6*3600+1,75,78.0,0,810.0)
+        self.assertEqual(e.current_mhz,810.0);self.assertEqual(e.queue,[7001.0,6801.0,5001.0,405.0])
+
+    def test_proven_clock_dropped_by_long_idle_returns_next_round(self):
+        # Pool fora por 1 min: a placa cai para 405 com 810 travado. Sai desta rodada, volta na próxima.
+        e=MemoryExplorer([6801,5001,810],76,best_mhz=810.0);e.explored_at=1000.0
+        e.step(2000.0,75,78.0,0,None)
+        now=2000.0
+        for _ in range(10):
+            now+=2;e.step(now,75,78.0,0,810.0)
+        for _ in range(15):
+            now+=2;e.step(now,75,None,0,405.0)
+        self.assertIn(810.0,e.unreachable);self.assertNotEqual(e.current_mhz,810.0)
+        self.assertNotIn(810.0,e.queue)  # fora desta rodada
+        for _ in range(2000):  # termina a rodada com 6801/5001 lidos como aplicados
+            now+=2;e.step(now,75,78.0,0,e.current_mhz)
+        self.assertFalse(e.queue);self.assertIn(e.best_mhz,(6801.0,5001.0))
+        e.step(now+6*3600,75,78.0,0,e.current_mhz)  # reexploração: 810 volta à fila
+        self.assertNotIn(810.0,e.unreachable);self.assertIn(810.0,e.queue)
 
 
 class ProfitObjectiveTests(unittest.TestCase):
@@ -232,7 +269,8 @@ class RememberedUnreachableTests(unittest.TestCase):
     def test_remembered_best_that_driver_caps_is_dropped(self):
         e=MemoryExplorer([7001,6801,5001],78,best_mhz=7001)
         self.assertEqual(e.step(0,75,80,0,6801),7001.0)
-        self.assertEqual(e.step(12,75,80,0,6801),6801.0)
+        self.assertIsNone(e.step(12,75,80,0,6801))
+        self.assertEqual(e.step(32,75,80,0,6801),6801.0)
         self.assertIsNone(e.best_mhz)
         self.assertIn(7001.0,e.unreachable)
         self.assertEqual(e.queue,[5001.0])

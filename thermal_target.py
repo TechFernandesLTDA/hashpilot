@@ -35,6 +35,10 @@ MEMORY_REEXPLORE_S = 6 * 3600.0
 MEMORY_MIN_SAMPLES = 3
 # Medido em 07/11/2026 na RTX 3070: 6801/5001/810 MHz ficaram em 75,23–75,34 TH/s (0,15%), mas 810 gasta 12 W menos.
 MEMORY_TIE_FRACTION = 0.005
+# Leitura diferente do clock pedido só vale como "o driver não aplica" se durar este tempo.
+# Em 06/12/2026 22:30:13 uma única leitura em P5→P3 (5001 com 810 travado, 2 s) marcou 810 como
+# inalcançável; o controlador passou 4 dias em 5001 (~10 W a mais e ~1,2 TH/s a menos).
+MEMORY_MISMATCH_CONFIRM_S = 20.0
 
 
 @dataclass
@@ -63,6 +67,10 @@ class MemoryExplorer:
     price_kwh: float | None = None
     watts: list = field(default_factory=list)
     power: dict = field(default_factory=dict)  # clock -> potência média medida
+    # Clocks que a placa já mostrou aplicados: se um deles cair em `unreachable` (P-state ocioso
+    # por queda da pool, por exemplo), volta a ser candidato na rodada seguinte.
+    reached: set = field(default_factory=set)
+    mismatch_since: float | None = None
 
     def score(self, rate, watts):
         if (self.objective == "profit" and self.revenue_per_ths_day and self.price_kwh is not None
@@ -85,10 +93,20 @@ class MemoryExplorer:
         """Devolve o clock de memória a aplicar agora, ou None para manter.
 
         actual_mhz: clock de memória lido da placa. Em carga CUDA (estado P2) a série 30 limita a
-        memória a 6801 MHz; um candidato que o driver não aplica é pulado em vez de medido."""
+        memória a 6801 MHz; um candidato que o driver não aplica é pulado em vez de medido. A
+        diferença precisa durar MEMORY_MISMATCH_CONFIRM_S: uma troca de P-state de 2 s não conta."""
+        mismatch = False
         if (actual_mhz is not None and self.current_mhz is not None and self.queue is not None
-                and now - self.applied_at >= 10 and abs(actual_mhz - self.current_mhz) > 50
-                and self.current_mhz not in self.unreachable):
+                and now - self.applied_at >= 10 and self.current_mhz not in self.unreachable):
+            if abs(actual_mhz - self.current_mhz) > 50:
+                if self.mismatch_since is None:
+                    self.mismatch_since = now
+                mismatch = now - self.mismatch_since >= MEMORY_MISMATCH_CONFIRM_S
+            else:
+                self.mismatch_since = None
+                self.reached.add(self.current_mhz)
+        if mismatch:
+            self.mismatch_since = None
             self.unreachable.add(self.current_mhz)
             self.scores.pop(self.current_mhz, None)
             if self.best_mhz == self.current_mhz:
@@ -109,6 +127,8 @@ class MemoryExplorer:
             return self._next(now)
         if self.queue == [] and self.current_mhz == self.best_mhz:
             if now - self.explored_at >= MEMORY_REEXPLORE_S:
+                # Um clock já visto aplicado só saiu por leitura fora do normal: volta a valer.
+                self.unreachable -= self.reached
                 self._start_round(now)
                 self.queue = [c for c in self.queue if c != self.current_mhz]
                 self._begin(self.current_mhz, now, error_count)
@@ -144,6 +164,7 @@ class MemoryExplorer:
     def _begin(self, clock, now, error_count=None):
         self.current_mhz, self.applied_at = clock, now
         self.samples, self.watts, self.hot, self.errors_at_start = [], [], False, None
+        self.mismatch_since = None
 
     def _next(self, now):
         if self.queue:
