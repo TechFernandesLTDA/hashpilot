@@ -31,3 +31,5 @@ O pacote oficial foi baixado para a memória pelo `hashpilot release inspect 3.9
 | Caminho no pacote | Padrão (`SRBMiner-Multi-3-9-4/SRBMiner-MULTI.exe`), sem `archive_member` |
 
 As entradas foram sincronizadas em `miner_update.CATALOG`, `rust/hashpilot-rig/src/miner_install.rs` (golden `rig_support`), `Permissao-Defender.ps1` e `Referencia-Comum.ps1`. Na ativação, o serviço guarda a versão anterior e volta para ela sozinho se não houver hashrate válido em 180 s.
+
+Revisão seguinte: [SRBMiner 3.9.5](srbminer-3.9.5.md).

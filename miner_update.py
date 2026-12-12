@@ -28,6 +28,7 @@ CATALOG={
  '3.9.2':{'archive_sha256':'47ae0f8ad497ed1444b142f9420d45322bf31ff099df97552cd09d61ab3f86ba','exe_sha256':'a0c8f148031ec6116dedebf93b1914b2e7119538610761569396897b9cb9dd8b'},
  '3.9.3':{'archive_sha256':'68096f2175bcf3b81b7d27cd1b4a3a2df73822673476dd3b554ff5f961aece49','exe_sha256':'09bfaf6ed74434aaff4378e325b0617a33330060addb6d04677656374459a7fe'},
  '3.9.4':{'archive_sha256':'5b6e29e7053dd41ce0fd50f6026f0379117b643ef6b17def677bfcedf9feb81b','exe_sha256':'b8153feee64758dcaa3ff980699878b3c360d1ece0ad523f34196c5ecf1ce75c'},
+ '3.9.5':{'archive_sha256':'d1936033a2ce93fbd8171489e04e4b6ea525bd3f90dc19298b17c561da55b31d','exe_sha256':'5ed3e0cb613d9f3ad49c5ad864e015a755bc10a89625eddebddc5f0c8b0c96b2'},
 }
 
 def base_directory():return Path(os.environ['LOCALAPPDATA'])/'Mining/Pearl'

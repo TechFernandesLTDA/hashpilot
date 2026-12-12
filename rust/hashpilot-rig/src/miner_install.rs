@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::fsutil::atomic_json;
 
 pub const DEFAULT_VERSION: &str = "3.8.0";
-const EMBEDDED: [(&str, &str, &str, Option<&str>); 10] = [
+const EMBEDDED: [(&str, &str, &str, Option<&str>); 11] = [
     (
         "3.8.0",
         "33eef5f8946259290013ce370a746a85f91c2bbcd81fcefa1aad904dd9a912f8",
@@ -72,6 +72,12 @@ const EMBEDDED: [(&str, &str, &str, Option<&str>); 10] = [
         "3.9.4",
         "5b6e29e7053dd41ce0fd50f6026f0379117b643ef6b17def677bfcedf9feb81b",
         "b8153feee64758dcaa3ff980699878b3c360d1ece0ad523f34196c5ecf1ce75c",
+        None,
+    ),
+    (
+        "3.9.5",
+        "d1936033a2ce93fbd8171489e04e4b6ea525bd3f90dc19298b17c561da55b31d",
+        "5ed3e0cb613d9f3ad49c5ad864e015a755bc10a89625eddebddc5f0c8b0c96b2",
         None,
     ),
 ];
