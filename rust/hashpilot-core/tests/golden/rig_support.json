@@ -73694,6 +73694,10 @@
     "3.9.4": {
      "archive_sha256": "5b6e29e7053dd41ce0fd50f6026f0379117b643ef6b17def677bfcedf9feb81b",
      "exe_sha256": "b8153feee64758dcaa3ff980699878b3c360d1ece0ad523f34196c5ecf1ce75c"
+    },
+    "3.9.5": {
+     "archive_sha256": "d1936033a2ce93fbd8171489e04e4b6ea525bd3f90dc19298b17c561da55b31d",
+     "exe_sha256": "5ed3e0cb613d9f3ad49c5ad864e015a755bc10a89625eddebddc5f0c8b0c96b2"
     }
    },
    "default_version": "3.8.0",
@@ -73778,6 +73782,14 @@
      "folder": "SRBMiner-Multi-3-9-4",
      "asset": "SRBMiner-Multi-3-9-4-win64.zip",
      "url": "https://github.com/doktor83/SRBMiner-Multi/releases/download/3.9.4/SRBMiner-Multi-3-9-4-win64.zip"
+    },
+    "3.9.5": {
+     "archive_sha256": "d1936033a2ce93fbd8171489e04e4b6ea525bd3f90dc19298b17c561da55b31d",
+     "exe_sha256": "5ed3e0cb613d9f3ad49c5ad864e015a755bc10a89625eddebddc5f0c8b0c96b2",
+     "version": "3.9.5",
+     "folder": "SRBMiner-Multi-3-9-5",
+     "asset": "SRBMiner-Multi-3-9-5-win64.zip",
+     "url": "https://github.com/doktor83/SRBMiner-Multi/releases/download/3.9.5/SRBMiner-Multi-3-9-5-win64.zip"
     }
    },
    "unknown": "Versão ainda não revisada pelo HashPilot; atualize o aplicativo antes de instalar esse minerador."
