@@ -1,3 +1,3 @@
 """Versão do código-fonte; instalações usam o manifesto verificado da release."""
-VERSION = 'v0.5.28'
+VERSION = 'v0.5.29'
 RELEASE_CHANNEL = 'prerelease'
