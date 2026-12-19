@@ -293,6 +293,25 @@ SYNTHETIC = [
         "[2026-11-10 23:51:30] GPU0[t0] share accepted\n",
         "2026-11-10 23:55:00",
     ),
+    (
+        # Quantus em MH/s: a linha leva o algoritmo do cabeçalho de status, sem "Algorithm/s:".
+        "quantus_tail_tagged",
+        0,
+        True,
+        "[2026-12-05 20:20:04] Uptime: 0d 00:22:01\n[2026-12-05 20:20:04] [A0][quantus]\n"
+        "[2026-12-05 20:20:04] GPU0 RTX 3070: 339.86 MH/s [T:75C FAN:92% P:163.5W A:26 R:0 HW:0]\n",
+        "2026-12-05 20:21:00",
+    ),
+    (
+        "algorithm_reset_by_new_process",
+        0,
+        True,
+        "[2026-12-05 19:14:21] Algorithm/s: pearlhash [2.00% fee]\n"
+        "[2026-12-05 19:14:52] GPU0 RTX 3070: 76.08 TH/s [T:73C A:0 R:0 HW:0]\n"
+        "[2026-12-05 19:38:40] Miner version: 3.9.3\n[2026-12-05 19:38:40] Algorithm/s: QUANTUS [2.00% fee]\n"
+        "[2026-12-05 19:39:00] Miner version: 3.9.3\n",
+        "2026-12-05 19:40:00",
+    ),
 ]
 
 

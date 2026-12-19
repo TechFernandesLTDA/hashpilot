@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import STATE_DIR, LOG_DIR, WALLET
+from miner_log import pearl_hashrate
 
 LOCAL_TZ = dt.timezone(dt.timedelta(hours=-3), "America/Sao_Paulo")
 FIELDS = {"temperature_c":"temperature.gpu", "power_w":"power.draw",
@@ -64,7 +65,8 @@ def build(database, minutes, end, thermal_path):
     hashes={}
     for at,gpu,miner,log in selected:
         rate_at=miner.get('hashrate_at'); rate=miner.get('hashrate')
-        if number(rate_at) and start<=rate_at<=end and 0<=at-rate_at<=180 and number(rate) and rate>0:
+        # Só hashrate da Pearl: linha de outra moeda (Quantus em MH/s) não entra na média de TH/s.
+        if number(rate_at) and start<=rate_at<=end and 0<=at-rate_at<=180 and number(rate) and rate>0 and pearl_hashrate(miner) is not None:
             hashes.setdefault(rate_at,float(rate))
     times=[r[0] for r in selected]
     gaps=[b-a for a,b in zip(times,times[1:])]

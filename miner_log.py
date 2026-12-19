@@ -29,6 +29,28 @@ CONNECTION_LOST = ("disconnected", "connection failed", "reconnecting", "connect
 CONNECTION_UPTIME = re.compile(r"\bConnection:\s*\d+d\s+\d+:\d\d:\d\d\b")
 # Até 9 dígitos ASCII: a idade sempre cabe num float exato (e no i64 do port em Rust).
 LAST_JOB = re.compile(r"\bLast job:\s*([0-9]{1,9})\s*sec ago\b")
+# Algoritmo minerado: "Algorithm/s: quantus [2.00% fee]" ao iniciar e o cabeçalho "[A0][quantus]"
+# de cada bloco de status (a cada ~90 s), que continua na janela lida do fim do log.
+ALGORITHM = re.compile(r"(?:\bAlgorithm/s:\s*|\[A\d+\]\[)([A-Za-z0-9_-]+)")
+# Algoritmo da Pearl: a única moeda cujo hashrate (TH/s) entra nas médias e gráficos do histórico.
+PEARL_ALGORITHM = "pearlhash"
+# Linha antiga, sem `algorithm`: hashrate positivo abaixo disto (10 GH/s) não é da Pearl. Em
+# 05/12/2026 19:58–21:01 a Quantus (~341 MH/s) ficou gravada como 0,00034 TH/s sem marca.
+LEGACY_OTHER_COIN_THS = 0.01
+
+
+def pearl_hashrate(miner: Any) -> Any:
+    """`hashrate` da linha se for da Pearl; None para outra moeda (por `algorithm` ou, em linha
+    antiga sem marca, pelo valor ínfimo em TH/s)."""
+    if not isinstance(miner, dict):
+        return None
+    rate = miner.get("hashrate")
+    algorithm = miner.get("algorithm")
+    if algorithm is not None:
+        return rate if algorithm == PEARL_ALGORITHM else None
+    if isinstance(rate, (int, float)) and not isinstance(rate, bool) and 0 < rate < LEGACY_OTHER_COIN_THS:
+        return None
+    return rate
 
 _STAMPS: dict[str, float | None] = {}
 

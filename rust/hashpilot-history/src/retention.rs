@@ -5,6 +5,8 @@
 //!   origem). Fica a última amostra do minuto, com a média dos sensores numéricos e do
 //!   hashrate medido no minuto, e um campo `retention` no `miner_json` dizendo quantas
 //!   amostras ela resume. Sensor ausente nunca vira zero: entra na média só o que existe.
+//!   O hashrate só soma medições da mesma moeda da última amostra (Pearl em TH/s não se
+//!   mistura com Quantus em MH/s, convertida a 0,0003 TH/s).
 //! - `gpu-agent.sqlite3`: decisões `hold` sem escrita no hardware e sem pedido de pausa,
 //!   mais velhas que o limite, são apagadas. A última decisão de cada GPU fica sempre
 //!   (é a que o `status` mostra); ajustes, emergências e as demais tabelas não mudam.
@@ -21,6 +23,8 @@ use std::time::Duration;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, ToSql};
 use serde_json::{Map, Value, json};
+
+use hashpilot_core::miner_log::pearl_hashrate;
 
 use crate::pyjson::encode;
 
@@ -131,6 +135,18 @@ struct Sample {
     miner: Value,
 }
 
+/// Moeda de uma amostra para a média do hashrate: `pearlhash`, o algoritmo marcado, ou
+/// `None` (linha antiga de outra moeda, sem marca).
+fn coin_of(miner: &Value) -> Option<&str> {
+    if pearl_hashrate(miner).is_some() || miner.get("hashrate").is_none_or(Value::is_null) {
+        return match miner.get("algorithm").and_then(Value::as_str) {
+            Some(algorithm) => Some(algorithm),
+            None => Some(hashpilot_core::miner_log::PEARL_ALGORITHM),
+        };
+    }
+    miner.get("algorithm").and_then(Value::as_str)
+}
+
 /// A linha que resume um minuto: `gpu_json` e `miner_json` novos da última amostra.
 fn merge(samples: &[Sample], bucket_seconds: f64) -> (Option<String>, String) {
     let last = samples.last().expect("minuto com amostras");
@@ -152,8 +168,12 @@ fn merge(samples: &[Sample], bucket_seconds: f64) -> (Option<String>, String) {
         encode(&gpu)
     });
     // Hashrate: uma medição por `hashrate_at` (a mesma linha do log se repete a cada 2 s).
+    let coin = coin_of(&last.miner);
     let mut observations: Vec<(f64, f64)> = Vec::new();
-    for sample in samples {
+    for sample in samples
+        .iter()
+        .filter(|sample| coin_of(&sample.miner) == coin)
+    {
         let (Some(at), Some(rate)) = (
             sample.miner.get("hashrate_at").and_then(finite),
             sample.miner.get("hashrate").and_then(finite),

@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from gpu_agent import numeric, smi_command, validate_device
-from miner_log import AVERAGE, CONNECTION_UPTIME, COUNTERS, GPU_LABEL, LAST_JOB, RATE, STAMP, UNITS, log_timestamp  # noqa: F401 (reexportados)
+from miner_log import ALGORITHM, AVERAGE, CONNECTION_UPTIME, COUNTERS, GPU_LABEL, LAST_JOB, RATE, STAMP, UNITS, log_timestamp  # noqa: F401 (reexportados)
 
 FIELDS=("uuid","index","name","driver_version","temperature.gpu","power.draw","power.limit",
         "clocks.gr","clocks.mem","utilization.gpu","utilization.memory","memory.used","memory.total","fan.speed","pstate")
@@ -101,11 +101,16 @@ def _parse_gpu_log(text,gpu_uuid,index,stamp_now,allow_local_gpu0):
         belongs=label is not None and target is not None and int(label[1])==target
         if "Miner version:" in line:
             # SRBMiner can append a replacement process to the same log file.
+            result.pop('algorithm',None)
             result.update(hashrate=None,hashrate_at=None,accepted=0,rejected=0,hw_errors=0,
                           last_share_at=None,average_1m=None,average_15m=None,rate_points=[],paused=False,
                           connection='Aguardando conexão',connection_at=None,last_job_at=None,pause_at=None)
             result["started_at"]=stamp
             result['version']=line.split('Miner version:',1)[1].strip()
+        algorithm=ALGORITHM.search(line)
+        if algorithm:
+            # Moeda da sessão: marca o hashrate gravado no histórico (a Quantus vem em MH/s).
+            result['algorithm']=algorithm[1].lower()
         job=LAST_JOB.search(line)
         job_at=stamp-int(job[1]) if job else stamp if "Job received" in line else None
         if job_at is not None and (result['last_job_at'] is None or job_at>=result['last_job_at']):

@@ -22,6 +22,7 @@ sys.path.insert(0,str(ROOT))
 import monitor
 import onboarding
 from config import STATE_DIR, WALLET
+from miner_log import pearl_hashrate
 from test_responsive_ui import build_harness
 from gpu_runtime import show_gpu_panel
 
@@ -76,7 +77,7 @@ def main():
         for stamp,gpu_json,miner_json in rows:
             gpu,miner=json.loads(gpu_json) or {},json.loads(miner_json)
             rate_stamp=miner.get('hashrate_at')
-            if rate_stamp and miner.get('hashrate') is not None and 0<=stamp-rate_stamp<=180:
+            if rate_stamp and pearl_hashrate(miner) is not None and 0<=stamp-rate_stamp<=180:
                 root.charts['hash'].add(rate_stamp,miner['hashrate'])
             for key,field in (('temp','temperature.gpu'),('power','power.draw'),('fan','fan.speed')):
                 root.charts[key].add(stamp,gpu.get(field))

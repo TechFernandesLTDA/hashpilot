@@ -49,3 +49,35 @@ fn every_rate_line_matches_except_total() {
     );
     assert!(lines.iter().any(|line| AVERAGE.is_match(line)));
 }
+
+/// Trechos reais do log da RTX 3070 em 05/12/2026 (SRBMiner 3.9.3): a Quantus vem em MH/s e
+/// a linha é marcada com o algoritmo, que continua visível só pelo cabeçalho `[A0][...]`.
+#[test]
+fn algoritmo_marca_a_moeda_da_linha() {
+    use hashpilot_core::miner_log::{StampZone, parse_gpu_log, pearl_hashrate};
+    let quantus = "[2026-12-05 20:20:04] Uptime: 0d 00:22:01\n\
+                   [2026-12-05 20:20:04] [A0][quantus]\n\
+                   [2026-12-05 20:20:04] GPU0 RTX 3070: 339.86 MH/s [T:75C FAN:92% P:163.5W EFF:2.079 CC:1620 VDDC:838 MC:5001 A:26 R:0 HW:0]\n";
+    let now = 1_800_000_000.0;
+    let (state, _) = parse_gpu_log(quantus, Some("GPU-x"), 0, now, true, StampZone::UTC);
+    assert_eq!(state.algorithm.as_deref(), Some("quantus"));
+    let value = serde_json::to_value(&state).unwrap();
+    assert!(pearl_hashrate(&value).is_none());
+    let pearl = "[2026-12-05 19:14:21] Algorithm/s: pearlhash [2.00% fee]\n\
+                 [2026-12-05 19:14:52] GPU0 RTX 3070: 76.08 TH/s [T:73C FAN:83% P:151.6W EFF:0.502 CC:1650 VDDC:850 MC:5001 A:0 R:0 HW:0]\n\
+                 [2026-12-05 21:00:00] Miner version: 3.9.5\n";
+    let (state, _) = parse_gpu_log(pearl, Some("GPU-x"), 0, now, true, StampZone::UTC);
+    // Processo novo no mesmo log: o algoritmo antigo não vale mais.
+    assert_eq!(state.algorithm, None);
+    assert!(
+        serde_json::to_value(&state)
+            .unwrap()
+            .get("algorithm")
+            .is_none()
+    );
+    assert_eq!(
+        pearl_hashrate(&serde_json::json!({"hashrate": 78.5})),
+        Some(&serde_json::json!(78.5))
+    );
+    assert!(pearl_hashrate(&serde_json::json!({"hashrate": 0.00033577})).is_none());
+}

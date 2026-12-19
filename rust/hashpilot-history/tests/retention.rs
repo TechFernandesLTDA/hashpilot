@@ -396,3 +396,69 @@ fn run_encontra_os_bancos_do_agente_e_junta_os_relatorios() {
     assert_eq!(report["agents"][1]["decisions_removed"], 1);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+fn coin_row(connection: &Connection, stamp: f64, miner: &Value) {
+    let gpu = json!({"uuid": GPU, "index": 0, "name": "RTX 3070", "temperature.gpu": 70.0, "sampled_at": stamp});
+    connection
+        .execute(
+            "INSERT INTO gpu_telemetry (gpu_uuid,timestamp,wallet,session,source,gpu_json,miner_json,miner_running,enabled,errors_json,log_path) \
+             VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            rusqlite::params![GPU, stamp, "prl1w", "s1", "live", gpu.to_string(), miner.to_string(), 1, 1, "{}", "log"],
+        )
+        .unwrap();
+}
+
+#[test]
+fn media_do_minuto_nao_mistura_moedas() {
+    let folder = scratch("moedas");
+    let (path, connection) = history(&folder);
+    let old = ((NOW - 40.0 * DAY) / 60.0).floor() * 60.0;
+    // Troca de Quantus para Pearl no meio do minuto: a média fica só com a Pearl (a última).
+    coin_row(
+        &connection,
+        old,
+        &json!({"hashrate": 0.000341, "hashrate_at": old, "algorithm": "quantus"}),
+    );
+    coin_row(
+        &connection,
+        old + 10.0,
+        &json!({"hashrate": 0.000339, "hashrate_at": old + 10.0}),
+    );
+    coin_row(
+        &connection,
+        old + 30.0,
+        &json!({"hashrate": 78.0, "hashrate_at": old + 30.0, "algorithm": "pearlhash"}),
+    );
+    coin_row(
+        &connection,
+        old + 50.0,
+        &json!({"hashrate": 79.0, "hashrate_at": old + 50.0, "algorithm": "pearlhash"}),
+    );
+    // Minuto seguinte só de Quantus marcada: a média é da Quantus, sem misturar.
+    let next = old + 60.0;
+    coin_row(
+        &connection,
+        next,
+        &json!({"hashrate": 0.000340, "hashrate_at": next, "algorithm": "quantus"}),
+    );
+    coin_row(
+        &connection,
+        next + 30.0,
+        &json!({"hashrate": 0.000342, "hashrate_at": next + 30.0, "algorithm": "quantus"}),
+    );
+    retention::compact_telemetry(&path, NOW, &policy(), true).unwrap();
+    let miners: Vec<Value> = connection
+        .prepare("SELECT miner_json FROM gpu_telemetry ORDER BY timestamp")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|text| serde_json::from_str(&text.unwrap()).unwrap())
+        .collect();
+    assert_eq!(miners.len(), 2);
+    assert_eq!(miners[0]["hashrate"], json!(78.5));
+    assert_eq!(miners[0]["algorithm"], json!("pearlhash"));
+    assert_eq!(miners[0]["retention"]["hashrate_samples"], json!(2));
+    assert!((miners[1]["hashrate"].as_f64().unwrap() - 0.000341).abs() < 1e-12);
+    assert_eq!(miners[1]["algorithm"], json!("quantus"));
+    let _ = std::fs::remove_dir_all(folder);
+}

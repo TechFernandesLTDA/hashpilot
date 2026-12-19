@@ -11,7 +11,7 @@ import time
 import uuid
 import math
 
-from miner_log import STAMP, parse_stamp
+from miner_log import STAMP, parse_stamp, pearl_hashrate
 
 RAW_MINER_FIELDS = ("recent_logs", "rate_points")
 
@@ -396,7 +396,8 @@ class HistoryStore:
             for timestamp, gpu_json, miner_json, source in rows:
                 gpu, miner = json.loads(gpu_json) or {}, json.loads(miner_json)
                 rate_time = miner.get("hashrate_at")
-                if rate_time and rate_time >= since and miner.get("hashrate") is not None:
+                # Outra moeda (Quantus em MH/s) não entra no gráfico de TH/s da Pearl.
+                if rate_time and rate_time >= since and miner.get("hashrate") is not None and pearl_hashrate(miner) is not None:
                     points["hash"][rate_time] = miner["hashrate"]
                 for key, field in (("temp", "temperature.gpu"), ("power", "power.draw"), ("fan", "fan.speed")):
                     if gpu.get(field) is not None:
@@ -414,7 +415,8 @@ class HistoryStore:
             for stamp,gpu_json,miner_json in rows:
                 gpu,miner=json.loads(gpu_json) or {},json.loads(miner_json)
                 measured=miner.get('hashrate_at')
-                if measured and measured>=since and 0<=stamp-measured<=180 and miner.get('hashrate') is not None:
+                if (measured and measured>=since and 0<=stamp-measured<=180 and miner.get('hashrate') is not None
+                        and pearl_hashrate(miner) is not None):
                     points['hash'][measured]=miner['hashrate']
                 for key,field in (('temp','temperature.gpu'),('power','power.draw'),('fan','fan.speed')):
                     if gpu.get(field) is not None: points[key][stamp]=gpu[field]

@@ -45,6 +45,35 @@ pub static CONNECTION_UPTIME: LazyLock<Regex> =
 /// Até 9 dígitos ASCII: a idade sempre cabe num `f64` exato, como no Python.
 pub static LAST_JOB: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\bLast job:\s*([0-9]{1,9})\s*sec ago\b"));
+/// Algoritmo minerado: `Algorithm/s: quantus [2.00% fee]` ao iniciar e o cabeçalho `[A0][quantus]`
+/// de cada bloco de status (a cada ~90 s), que continua na janela lida do fim do log.
+pub static ALGORITHM: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?:\bAlgorithm/s:\s*|\[A\d+\]\[)([A-Za-z0-9_-]+)"));
+/// Algoritmo da Pearl: a única moeda cujo hashrate (TH/s) entra nas médias e gráficos do histórico.
+pub const PEARL_ALGORITHM: &str = "pearlhash";
+/// Linha antiga, sem `algorithm`: hashrate positivo abaixo disto (10 GH/s) não é da Pearl. Em
+/// 05/12/2026 19:58–21:01 a Quantus (~341 MH/s) ficou gravada como 0,00034 TH/s sem marca.
+pub const LEGACY_OTHER_COIN_THS: f64 = 0.01;
+
+/// `miner_log.pearl_hashrate`: o `hashrate` da linha se for da Pearl; `None` para outra moeda
+/// (por `algorithm` ou, em linha antiga sem marca, pelo valor ínfimo em TH/s).
+pub fn pearl_hashrate(miner: &Value) -> Option<&Value> {
+    let miner = miner.as_object()?;
+    let rate = miner.get("hashrate");
+    match miner.get("algorithm") {
+        Some(algorithm) if !algorithm.is_null() => {
+            if algorithm.as_str() == Some(PEARL_ALGORITHM) {
+                rate.filter(|rate| !rate.is_null())
+            } else {
+                None
+            }
+        }
+        _ => match rate.and_then(Value::as_f64) {
+            Some(value) if value > 0.0 && value < LEGACY_OTHER_COIN_THS => None,
+            _ => rate.filter(|rate| !rate.is_null()),
+        },
+    }
+}
 static PCI: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^[0-9a-fA-F]{4,8}:([0-9a-fA-F]{2}):[0-9a-fA-F]{2}\.[0-7]$"));
 
@@ -150,6 +179,9 @@ pub struct GpuLogState {
     pub isolated_log: bool,
     pub recent_logs: String,
     pub version: Option<String>,
+    /// Algoritmo da sessão (`pearlhash`, `quantus`...), só depois de uma linha que o mostre.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
 }
 
 impl GpuLogState {
@@ -222,6 +254,7 @@ pub fn parse_gpu_log(
         isolated_log: labels.len() <= 1,
         recent_logs: lines[recent_start..].join("\n"),
         version: None,
+        algorithm: None,
     };
     let mut future: Option<f64> = None;
 
@@ -245,8 +278,13 @@ pub fn parse_gpu_log(
         if let Some((_, version)) = line.split_once("Miner version:") {
             // O SRBMiner pode anexar um novo processo ao mesmo arquivo de log.
             state.reset_session();
+            state.algorithm = None;
             state.started_at = Some(stamp);
             state.version = Some(version.trim().to_string());
+        }
+        if let Some(captures) = ALGORITHM.captures(line) {
+            // Moeda da sessão: marca o hashrate gravado no histórico (a Quantus vem em MH/s).
+            state.algorithm = Some(captures[1].to_lowercase());
         }
         let job_at = match LAST_JOB.captures(line) {
             Some(captures) => captures[1]

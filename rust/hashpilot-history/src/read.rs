@@ -15,6 +15,8 @@ use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OpenFlags, ToSql};
 use serde_json::{Map, Value, json};
 
+use hashpilot_core::miner_log::pearl_hashrate;
+
 use crate::pyjson::{get, number_key, truthy, type_name};
 
 /// Erro de leitura: `Caught` o Python transforma em resposta; `Raised` ele propaga.
@@ -196,7 +198,8 @@ pub(crate) fn restore(
             if let Some(rate_time) = get(&miner, "hashrate_at").map_err(raised)? {
                 if truthy(rate_time) && at_least(rate_time, since)? {
                     if let Some(rate) = get(&miner, "hashrate").map_err(raised)? {
-                        if !rate.is_null() {
+                        // Outra moeda (Quantus em MH/s) não entra no gráfico de TH/s da Pearl.
+                        if !rate.is_null() && pearl_hashrate(&miner).is_some() {
                             series.insert(0, rate_time, rate);
                         }
                     }
@@ -253,7 +256,7 @@ pub(crate) fn restore_gpu(
                     let age = stamp_number - number_key(measured).unwrap_or(f64::NAN);
                     if (0.0..=180.0).contains(&age) {
                         if let Some(rate) = get(&miner, "hashrate").map_err(raised)? {
-                            if !rate.is_null() {
+                            if !rate.is_null() && pearl_hashrate(&miner).is_some() {
                                 series.insert(0, measured, rate);
                             }
                         }
